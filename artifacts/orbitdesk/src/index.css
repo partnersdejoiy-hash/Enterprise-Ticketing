@@ -2599,3 +2599,15 @@ img.orbit-mark:hover { transform: rotate(-8deg) scale(1.05); }
 .smn-cc-chips button { width: 28px; height: 28px; border-radius: 50%; font-size: 16px; line-height: 1; }
 .smn-cc-chips button:hover { background: #ddd3fd; }
 .smn-cc-input { position: relative; }
+
+/* ── OrbitDesk sign-in: one-click magistick, same shape as serve-me-now's ── */
+.orbit-sso {
+  margin-top: 22px; display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding: 0 20px;
+  border-radius: 14px; background: #d9ff3a; color: #121212; font-weight: 700; font-size: 16px;
+  border: 1.5px solid #121212; transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.orbit-sso:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 #121212; }
+.orbit-sso:active { transform: translate(0, 0); box-shadow: none; }
+.login-form-wrap .orbit-or { display: flex; align-items: center; gap: 12px; margin: 22px 0 6px; font-size: 13px; color: #8e97ab; }
+.login-form-wrap .orbit-or::before, .login-form-wrap .orbit-or::after { content: ""; flex: 1; height: 1px; background: #e2e0d6; }
+@media (prefers-reduced-motion: reduce) { .orbit-sso { transition: none; } }

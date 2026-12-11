@@ -106,6 +106,11 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 const Integrations = lazy(() => import("@/pages/Integrations"));
 // serve-me-now.dejoiy.com is its own website: only the portal, never OrbitDesk's agent screens
 const SERVE_ME_NOW_SITE = /^serve-me-now\./.test(window.location.hostname);
+// index.html carries OrbitDesk's title and icon; serve-me-now shows its own from the first screen
+if (SERVE_ME_NOW_SITE) {
+  document.title = "serve-me-now · DEJOIY";
+  document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]')?.setAttribute("href", "/serve-me-now-mark.svg");
+}
 
 function Router() {
   const [location] = useLocation();

@@ -234,6 +234,14 @@ export default function Login() {
               ? "Ask your administrator to help restore your account."
               : "Sign in to keep good work moving."}
           </p>
+          {!reset && (
+            <>
+              <a className="orbit-sso" href={MAGISTICK_SSO_ORBITDESK}>
+                Continue with magistick <ArrowRight size={18} />
+              </a>
+              <p className="orbit-or"><span>or sign in with email</span></p>
+            </>
+          )}
           {form}
           <p className="login-note">
             <ShieldCheck size={16} /> For authorised DEJOIY team members. Access
@@ -249,7 +257,8 @@ export default function Login() {
 }
 
 /* serve-me-now has its own sign-in: one clear way in (magistick), email as backup. */
-const MAGISTICK_SSO = "https://magistick.dejoiy.com/api/sso/orbitdesk?to=serve-me-now";
+const MAGISTICK_SSO_ORBITDESK = "https://magistick.dejoiy.com/api/sso/orbitdesk";
+const MAGISTICK_SSO = `${MAGISTICK_SSO_ORBITDESK}?to=serve-me-now`;
 const SAMPLE_REQUESTS = [
   ["IT", "New laptop"], ["Admin", "ID card"], ["HR", "Experience letter"], ["Finance", "Reimbursement"],
   ["Admin", "Night cab"], ["Facilities", "AC not cooling"], ["IT", "VPN access"], ["HR", "Salary slip"],
