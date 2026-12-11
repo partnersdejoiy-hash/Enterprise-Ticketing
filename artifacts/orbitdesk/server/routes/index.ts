@@ -22,6 +22,7 @@ import migrationsRouter from "./migrations.js";
 import slaRouter from "./sla.js";
 
 import verificationIntakeRouter from "./verificationIntake.js";
+import websiteEnquiryRouter from "./websiteEnquiry.js";
 import briefsRouter from "./briefs.js";
 import healthServicesRouter from "./health-services.js";
 import forecastRouter from "./forecast.js";
@@ -48,6 +49,7 @@ import resolutionRouter from "./resolution.js";
 import itRouter from "./it.js";
 const router = Router();
 router.use(verificationIntakeRouter);
+router.use(websiteEnquiryRouter);
 router.use(swarmRouter);
 router.use(incidentsRouter);
 router.use(runbooksRouter);

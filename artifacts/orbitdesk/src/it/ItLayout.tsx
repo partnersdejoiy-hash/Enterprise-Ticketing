@@ -1,3 +1,4 @@
+import { CartButton } from "./cart";
 import { useState, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,10 +27,10 @@ function useSignOut() {
 
 function Wordmark({ to }: { to: string }) {
   return (
-    <Link href={to} className="it-wordmark" aria-label="DEJOIY IT home">
-      <img src="/dejoiy-official-logo.png" alt="" />
+    <Link href={to} className="it-wordmark" aria-label="serve-me-now home">
+      <img src="/serve-me-now-mark.svg" alt="" className="smn-mark" />
       <span>
-        DEJOIY <b>IT</b>
+        serve<b>-me-</b>now<i>.</i>
       </span>
     </Link>
   );
@@ -62,7 +63,7 @@ export function PortalLayout({ children }: { children: ReactNode }) {
       <header className="it-bar">
         <div className="it-bar-inner">
           <Wordmark to="/it" />
-          <nav className="it-nav" aria-label="IT portal">
+          <nav className="it-nav" aria-label="serve-me-now">
             {PORTAL_NAV.map((n) => (
               <Link key={n.href} href={n.href} className={active(n.href, n.exact) ? "is-active" : ""}>
                 {n.label}
@@ -70,9 +71,10 @@ export function PortalLayout({ children }: { children: ReactNode }) {
             ))}
           </nav>
           <div className="it-bar-end">
+            <CartButton />
             {session?.isAgent && (
               <Link href="/it/console" className="it-btn it-btn-onnight">
-                <Headset size={16} /> IT console
+                <Headset size={16} /> Team console
               </Link>
             )}
             {session && (
@@ -89,21 +91,21 @@ export function PortalLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
         {open && (
-          <nav className="it-phone-nav" aria-label="IT portal">
+          <nav className="it-phone-nav" aria-label="serve-me-now">
             {PORTAL_NAV.map((n) => (
               <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={active(n.href, n.exact) ? "is-active" : ""}>
                 {n.label}
               </Link>
             ))}
             {session?.isAgent && (
-              <Link href="/it/console" onClick={() => setOpen(false)}>IT console</Link>
+              <Link href="/it/console" onClick={() => setOpen(false)}>Team console</Link>
             )}
           </nav>
         )}
       </header>
       <main id="it-main" className="it-main">{children}</main>
       <footer className="it-foot">
-        <span>DEJOIY IT · IT services for every DEJOIY team</span>
+        <span>serve-me-now · IT, Admin, HR and Finance help for every DEJOIY person</span>
         <span>
           Urgent and can't work? Report it as <b>"I can't work at all"</b> and it goes to the top of the queue.
         </span>
@@ -138,7 +140,7 @@ export function ConsoleLayout({ children }: { children: ReactNode }) {
     return (
       <PortalLayout>
         <div className="it-empty mt-10">
-          <p className="it-empty-title">The IT console is for the IT team</p>
+          <p className="it-empty-title">The team console is for service teams</p>
           <div className="it-empty-body">
             Need something from IT? <Link href="/it/catalog" className="it-link">Browse the catalog</Link> or{" "}
             <Link href="/it/report" className="it-link">report an issue</Link>.
@@ -149,7 +151,7 @@ export function ConsoleLayout({ children }: { children: ReactNode }) {
   }
 
   const rail = (
-    <nav className="it-rail-nav" aria-label="IT console">
+    <nav className="it-rail-nav" aria-label="Team console">
       {CONSOLE_NAV.map((n) => (
         <Link key={n.href} href={n.href} onClick={() => setOpen(false)} className={active(n.href, n.exact) ? "is-active" : ""}>
           <n.icon size={18} strokeWidth={1.75} /> {n.label}
@@ -174,7 +176,7 @@ export function ConsoleLayout({ children }: { children: ReactNode }) {
               <Initials name={session.user.name} />
               <div className="min-w-0">
                 <p className="truncate">{session.user.name}</p>
-                <p className="truncate it-rail-sub">{session.isAdmin ? "IT administrator" : "IT agent"}</p>
+                <p className="truncate it-rail-sub">{session.isAdmin ? "Administrator" : "Service agent"}</p>
               </div>
               <button type="button" className="it-iconbtn" onClick={signOut} aria-label="Sign out">
                 <LogOut size={16} />

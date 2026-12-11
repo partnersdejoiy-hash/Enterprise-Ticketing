@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CheckCircle2, Circle, Lock, Send, XCircle } from "lucide-react";
+import { Check, CheckCircle2, Circle, Lock, Send, XCircle, Mail } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { itApi, send, type Approval, type Comment, type ItRequest, type Person, type Task, type Ticket } from "./api";
 import { ConsoleLayout, PortalLayout, useItSession } from "./ItLayout";
@@ -191,7 +191,60 @@ export function RequestDetail({ console: inConsole }: Mode) {
 
 /* ── Incident / issue (an IT ticket) ───────────────────────────────── */
 
-type TicketData = Ticket & { comments: Comment[] };
+type HistoryEntry = { id: number; action: string; oldValue: string | null; newValue: string | null; changedByName: string; createdAt: string };
+type TicketData = Ticket & { comments: Comment[]; history?: HistoryEntry[] };
+
+const STATUS_WORD: Record<string, string> = { open: "Open", assigned: "Assigned", in_progress: "In progress", pending: "Waiting on requester", resolved: "Resolved", closed: "Closed" };
+type ThreadItem =
+  | { kind: "comment"; at: string; c: Comment }
+  | { kind: "status"; at: string; by: string; to: string }
+  | { kind: "email"; at: string; to: string[]; from: string; subject: string }
+  | { kind: "rated"; at: string; by: string; stars: number; comment: string };
+
+const DOCS = "https://document-center.dejoiy.com/docs/";
+/** Employment confirmation requests open the live Document Center: the salary certificate when pay must show, else the template list. */
+function letterLink(t: TicketData): string | null {
+  if (t.subcategory !== "Employment confirmation letter") return null;
+  const comp = t.description.match(/^Compensation details: (.+)$/m)?.[1] ?? "";
+  return /^Show /.test(comp) ? `${DOCS}#new/salarycert` : DOCS;
+}
+
+/** The requester's star rating, if they gave one (from magistick Get Help or here). */
+function ratingOf(t: TicketData) {
+  const h = [...(t.history ?? [])].reverse().find((x) => x.action === "rated");
+  if (!h) return null;
+  try {
+    const v = JSON.parse(h.newValue ?? "{}");
+    return { at: h.createdAt, by: h.changedByName, stars: Math.max(1, Math.min(5, Number(v.stars) || 0)), comment: String(v.comment ?? "") };
+  } catch {
+    return null;
+  }
+}
+const Stars = ({ n }: { n: number }) => (
+  <span className="smn-stars" aria-label={`${n} out of 5 stars`}>
+    {"★".repeat(n)}
+    <span aria-hidden>{"★".repeat(5 - n)}</span>
+  </span>
+);
+
+/** Replies, status moves and every ServiceDesk email, in the order they happened. */
+function threadOf(t: TicketData): ThreadItem[] {
+  const items: ThreadItem[] = t.comments.map((c) => ({ kind: "comment", at: c.createdAt, c }));
+  for (const h of t.history ?? []) {
+    if (h.action === "status_changed" && h.newValue) items.push({ kind: "status", at: h.createdAt, by: h.changedByName, to: h.newValue });
+    if (h.action === "email_sent") {
+      try {
+        const v = JSON.parse(h.newValue ?? "{}");
+        items.push({ kind: "email", at: h.createdAt, to: Array.isArray(v.to) ? v.to : [], from: String(v.from ?? "ServiceDesk"), subject: h.oldValue ?? "" });
+      } catch {
+        /* malformed entry: skip */
+      }
+    }
+  }
+  const r = ratingOf(t);
+  if (r) items.push({ kind: "rated", ...r });
+  return items.sort((a, b) => a.at.localeCompare(b.at));
+}
 
 export function IssueDetail({ console: inConsole }: Mode) {
   const { id } = useParams<{ id: string }>();
@@ -256,19 +309,42 @@ export function IssueDetail({ console: inConsole }: Mode) {
           </section>
           <section>
             <h2 className="it-h2">Conversation</h2>
-            {t.comments.length === 0 ? (
-              <p className="it-muted">No updates yet. {inConsole ? "Reply to let the person know it's being handled." : "IT will reply here."}</p>
+            {threadOf(t).length === 0 ? (
+              <p className="it-muted">No updates yet. {inConsole ? "Reply to let the person know it's being handled." : "The team will reply here."}</p>
             ) : (
               <ol className="it-thread">
-                {t.comments.map((c) => (
-                  <li key={c.id} className={c.isInternal ? "is-internal" : c.authorId === t.createdById ? "is-requester" : ""}>
-                    <p className="it-thread-meta">
-                      <b>{c.authorName}</b> · {stamp(c.createdAt)}
-                      {c.isInternal && <span className="it-chip it-chip-grey ml-2"><Lock size={12} /> Internal note</span>}
-                    </p>
-                    <p className="it-prose">{c.content}</p>
-                  </li>
-                ))}
+                {threadOf(t).map((item, n) =>
+                  item.kind === "comment" ? (
+                    <li key={`c${item.c.id}`} className={item.c.isInternal ? "is-internal" : item.c.authorId === t.createdById ? "is-requester" : ""}>
+                      <p className="it-thread-meta">
+                        <b>{item.c.authorName}</b> · {stamp(item.c.createdAt)}
+                        {item.c.isInternal && <span className="it-chip it-chip-grey ml-2"><Lock size={12} /> Internal note</span>}
+                      </p>
+                      <p className="it-prose">{item.c.content}</p>
+                    </li>
+                  ) : item.kind === "status" ? (
+                    <li key={`s${n}`} className="smn-thread-event">
+                      <span><b>{item.by}</b> set this to <b>{STATUS_WORD[item.to] ?? item.to}</b></span>
+                      <time>{stamp(item.at)}</time>
+                    </li>
+                  ) : item.kind === "rated" ? (
+                    <li key={`r${n}`} className="smn-thread-event is-rating">
+                      <span>
+                        <b>{item.by}</b> rated this <Stars n={item.stars} />
+                        {item.comment && <small>&ldquo;{item.comment}&rdquo;</small>}
+                      </span>
+                      <time>{stamp(item.at)}</time>
+                    </li>
+                  ) : (
+                    <li key={`e${n}`} className="smn-thread-event is-mail">
+                      <span>
+                        <Mail size={13} /> <b>{item.from}</b> emailed {item.to.join(", ")}
+                        {item.subject && <small>{item.subject}</small>}
+                      </span>
+                      <time>{stamp(item.at)}</time>
+                    </li>
+                  ),
+                )}
               </ol>
             )}
             <form
@@ -282,7 +358,7 @@ export function IssueDetail({ console: inConsole }: Mode) {
                 className="it-input min-h-[96px]"
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
-                placeholder={inConsole ? (internal ? "Note for the IT team only" : "Reply to the person") : closed ? "Reply to reopen the conversation" : "Add information or reply to IT"}
+                placeholder={inConsole ? (internal ? "Note for the team only" : "Reply to the person") : closed ? "Reply to reopen the conversation" : "Add information or reply to IT"}
                 aria-label="Reply"
               />
               <div className="flex flex-wrap items-center gap-4">
@@ -301,6 +377,17 @@ export function IssueDetail({ console: inConsole }: Mode) {
         </div>
 
         <aside className="space-y-6">
+          {(() => {
+            const r = ratingOf(t);
+            return r ? (
+              <section className="it-panel space-y-1">
+                <h2>Requester&apos;s rating</h2>
+                <p className="text-[22px] leading-none"><Stars n={r.stars} /></p>
+                <p className="it-muted">{r.stars} of 5 from {r.by} · {when(r.at)}</p>
+                {r.comment && <p className="it-prose">&ldquo;{r.comment}&rdquo;</p>}
+              </section>
+            ) : null;
+          })()}
           {inConsole ? (
             <section className="it-panel space-y-4">
               <h2>Work this incident</h2>
@@ -334,6 +421,11 @@ export function IssueDetail({ console: inConsole }: Mode) {
                 )}
               </div>
               <ErrorNote error={patch.error} />
+              {letterLink(t) && (
+                <a href={letterLink(t)!} target="_blank" rel="noopener" className="it-btn it-btn-quiet w-full justify-center">
+                  Make the letter in Document Center
+                </a>
+              )}
               {!closed && (
                 <button type="button" className="it-btn it-btn-primary w-full justify-center" disabled={patch.isPending} onClick={() => patch.mutate({ status: "resolved" })}>
                   <CheckCircle2 size={16} /> Resolve
@@ -345,7 +437,7 @@ export function IssueDetail({ console: inConsole }: Mode) {
             <section className="it-panel space-y-2">
               <h2>Status</h2>
               <p>{TICKET_STATUS[t.status]?.label ?? t.status}</p>
-              <p className="it-muted">Handled by {t.assigneeName ?? "the IT team"}. Updated {when(t.updatedAt)}.</p>
+              <p className="it-muted">Handled by {t.assigneeName ?? "the team"}. Updated {when(t.updatedAt)}.</p>
               {t.slaDeadline && !closed && <p className="it-muted">Target: {stamp(t.slaDeadline)}</p>}
             </section>
           )}

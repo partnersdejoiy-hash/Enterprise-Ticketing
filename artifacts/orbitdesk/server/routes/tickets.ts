@@ -1,3 +1,5 @@
+import { cleanCc } from "../lib/team.js";
+import { mailTicketCreated, mailTicketReply, mailTicketStatus } from "../lib/servicedesk-mail.js";
 import { notifyTicket } from "../lib/ticket-notifications.js";
 import { classifyTeam } from "../lib/team-classifier.js";
 import { triageTicket } from "../lib/triage.js";
@@ -212,7 +214,9 @@ router.get(
       if (req.query.unassignedDepartment === "true")
         conditions.push(sql`${ticketsTable.departmentId} IS NULL`);
       if (req.query.view === "mine")
-        conditions.push(eq(ticketsTable.createdById, req.user!.id));
+        conditions.push(
+          or(eq(ticketsTable.createdById, req.user!.id), eq(ticketsTable.raisedForUserId, req.user!.id))!,
+        );
       const tag = req.query.tags;
       if (tag && (typeof tag !== "string" || tag.length > 80)) {
         res.status(400).json({ error: "Invalid queue" });
@@ -259,6 +263,13 @@ router.get(
         conditions.push(
           eq(ticketsTable.departmentId, parseInt(departmentId as string, 10)),
         );
+      // serve-me-now console: several team queues at once (?departmentIds=1,2,3)
+      const teamIds = String(req.query.departmentIds ?? "")
+        .split(",")
+        .map((v) => parseInt(v, 10))
+        .filter((v) => Number.isSafeInteger(v) && v > 0)
+        .slice(0, 20);
+      if (teamIds.length) conditions.push(inArray(ticketsTable.departmentId, teamIds));
       if (assigneeId)
         conditions.push(
           eq(ticketsTable.assigneeId, parseInt(assigneeId as string, 10)),
@@ -599,7 +610,7 @@ router.post(
           slaDeadline,
           raisedForName: raisedForName ?? null,
           raisedForEmail: raisedForEmail ?? null,
-          ccEmails: Array.isArray(ccEmails) ? ccEmails : [],
+          ccEmails: cleanCc(ccEmails, [req.user!.email]),
           category: category ?? null,
           subcategory: subcategory ?? null,
         } as any)
@@ -611,6 +622,7 @@ router.post(
         newValue: status,
         changedById: createdById,
       });
+      void mailTicketCreated(ticket.id);
 
       // Unified auto-assignment: least-loaded agent/AI worker in the
       // department, hard-capped at 3 active tickets each.
@@ -686,7 +698,7 @@ router.post(
           createdByEmail: creator?.email,
           raisedForName: raisedForName ?? undefined,
           raisedForEmail: raisedForEmail ?? undefined,
-          ccEmails: Array.isArray(ccEmails) ? ccEmails : [],
+          ccEmails: cleanCc(ccEmails, [req.user!.email]),
         }).catch(() => {});
       }
 
@@ -1043,6 +1055,7 @@ router.patch(
       if (assigneeId && assigneeId !== existing.assigneeId)
         await notifyTicket(updated.id, "assigned", req.user!.id);
       const changedById = req.user!.id;
+      if (updates.status) void mailTicketStatus(ticketId, changedById, existing.status, String(updates.status));
       if (historyEntries.length > 0) {
         await Promise.all(
           historyEntries.map((entry) =>
@@ -1185,6 +1198,44 @@ router.delete(
   },
 );
 
+/** The requester's 1-5 star rating of their resolved ticket, once. Kept in the ticket history so agents see it in the thread. */
+router.post(
+  "/tickets/:ticketId/rating",
+  authMiddleware,
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const ticketId = parseInt(String(req.params.ticketId), 10);
+      const stars = Number(req.body?.stars);
+      const comment = typeof req.body?.comment === "string" ? req.body.comment.trim().slice(0, 1000) : "";
+      if (!Number.isInteger(stars) || stars < 1 || stars > 5) {
+        res.status(400).json({ error: "Bad Request", message: "Pick 1 to 5 stars." });
+        return;
+      }
+      const [t] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, ticketId));
+      const me = req.user!.id;
+      if (!t || (t.createdById !== me && t.raisedForUserId !== me)) {
+        res.status(403).json({ error: "Forbidden", message: "Only the person who raised the ticket can rate it." });
+        return;
+      }
+      if (!["resolved", "closed"].includes(t.status)) {
+        res.status(409).json({ error: "Conflict", message: "You can rate a ticket once it is resolved." });
+        return;
+      }
+      const [done] = await db.select({ id: ticketHistoryTable.id }).from(ticketHistoryTable)
+        .where(and(eq(ticketHistoryTable.ticketId, ticketId), eq(ticketHistoryTable.action, "rated"))).limit(1);
+      if (done) {
+        res.status(409).json({ error: "Conflict", message: "You have already rated this ticket. Thank you." });
+        return;
+      }
+      await db.insert(ticketHistoryTable).values({ ticketId, action: "rated", oldValue: String(stars), newValue: JSON.stringify({ stars, comment }), changedById: me });
+      res.status(201).json({ ok: true });
+    } catch (err) {
+      console.error("Rate ticket error", err);
+      res.status(500).json({ error: "Internal Server Error" });
+    }
+  },
+);
+
 router.get(
   "/tickets/:ticketId/comments",
   authMiddleware,
@@ -1264,8 +1315,18 @@ router.post(
         .set({ updatedAt: new Date() })
         .where(eq(ticketsTable.id, ticketId));
 
+      // the requester writing back on a resolved ticket (Get Help allows 24 hours) reopens it for the team
+      if (!isInternal) {
+        const [t] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, ticketId));
+        if (t?.status === "resolved" && (t.createdById === authorId || t.raisedForUserId === authorId)) {
+          await db.update(ticketsTable).set({ status: "open", updatedAt: new Date() }).where(eq(ticketsTable.id, ticketId));
+          await db.insert(ticketHistoryTable).values({ ticketId, action: "status_changed", oldValue: "resolved", newValue: "open", changedById: authorId });
+        }
+      }
+
       await runAutomations(ticketId, ["ticket_updated"]);
-      await notifyTicket(ticketId, "comments", authorId, isInternal);
+      // the full reply goes out from ServiceDesk (replaces the short OrbitDesk notice)
+      if (!isInternal) void mailTicketReply(ticketId, comment.id, authorId);
       res.status(201).json({
         id: comment.id,
         ticketId: comment.ticketId,

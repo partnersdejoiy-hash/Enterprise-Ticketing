@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import React, { useState, useEffect } from "react";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -331,7 +332,7 @@ export default function Knowledge() {
                     <CardContent className="flex items-center justify-between p-4">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-medium">{a.title}</span>
+                          <Link href={`/knowledge/${a.id}`} className="font-medium hover:underline">{a.title}</Link>
                           <Badge className={statusColors[a.status] ?? ""}>{a.status}</Badge>
                           {a.category && <Badge variant="outline">{a.category}</Badge>}
                         </div>

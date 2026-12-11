@@ -10,7 +10,11 @@ import { Router, type Response } from "express";
 import { pool } from "@workspace/db";
 import { authMiddleware, type AuthenticatedRequest } from "../middlewares/auth.js";
 import { CatalogError, createRequestItem } from "../lib/service-catalog.js";
-import { ensureItCatalog } from "../lib/it-catalog-seed.js";
+import { ensureItCatalog, ensureServiceCatalog } from "../lib/it-catalog-seed.js";
+import { userForMagistickEmail } from "../lib/magistick-identity.js";
+import { ensureKnowledge } from "../lib/kb-seed.js";
+import { cleanCc, reportEmails } from "../lib/team.js";
+import { mailRequestCreated, mailTicketStatus } from "../lib/servicedesk-mail.js";
 
 const router = Router();
 router.use("/it", authMiddleware);
@@ -27,11 +31,32 @@ async function itDepartmentId(): Promise<number | null> {
   return itDeptCache.id;
 }
 
+/** serve-me-now teams: every department that fulfils catalog requests (created on first use). */
+export const SERVICE_TEAMS = ["IT", "Administration & Facilities", "HR", "Finance", "Training & Development", "Workforce Management"];
+let teamCache: { ids: number[]; at: number } | null = null;
+async function serviceDepartmentIds(): Promise<number[]> {
+  if (teamCache && Date.now() - teamCache.at < 60_000) return teamCache.ids;
+  for (const name of SERVICE_TEAMS) {
+    await pool.query(
+      `INSERT INTO departments (name, description)
+       SELECT $1, $2 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM departments WHERE lower(name) = lower($1))`,
+      [name, `${name} team on serve-me-now`],
+    );
+  }
+  const { rows } = await pool.query(
+    `SELECT id FROM departments WHERE lower(name) = ANY($1) OR lower(name) IN ('information technology','it support')`,
+    [SERVICE_TEAMS.map((n) => n.toLowerCase())],
+  );
+  teamCache = { ids: rows.map((r) => Number(r.id)), at: Date.now() };
+  itDeptCache = null;
+  return teamCache.ids;
+}
+
 async function isAgent(u: User): Promise<boolean> {
   if (u.role === "super_admin" || u.role === "admin") return true;
   if (u.role !== "agent" && u.role !== "manager") return false;
-  const dept = await itDepartmentId();
-  return dept != null && u.departmentId === dept;
+  const teams = await serviceDepartmentIds();
+  return u.departmentId != null && teams.includes(u.departmentId);
 }
 
 function fail(res: Response, err: unknown) {
@@ -56,9 +81,18 @@ const agentOnly =
 router.get("/it/session", async (req: AuthenticatedRequest, res) => {
   try {
     const u = req.user!;
+    const teams = await serviceDepartmentIds();
     const dept = await itDepartmentId();
     const { rows } = await pool.query(`SELECT name FROM departments WHERE id = $1`, [u.departmentId ?? null]);
+    const { rows: teamRows } = await pool.query(
+      `SELECT id, name FROM departments WHERE id = ANY($1) ORDER BY name`,
+      [teams],
+    );
+    const admin = u.role === "super_admin" || u.role === "admin";
     res.json({
+      teams: teamRows,
+      // agents work their own team's queue; admins see every serve-me-now team
+      queueDepartmentIds: admin ? teams : u.departmentId != null && teams.includes(u.departmentId) ? [u.departmentId] : [],
       user: { id: u.id, name: u.name, email: u.email, role: u.role, departmentName: rows[0]?.name ?? null },
       isAgent: await isAgent(u),
       isAdmin: u.role === "super_admin" || u.role === "admin",
@@ -74,12 +108,18 @@ router.get("/it/session", async (req: AuthenticatedRequest, res) => {
 const ITEM_COLS = `i.id, i.name, i.kind, i.group_name AS "group", i.icon, i.description, i.delivery,
   i.featured, i.sort_order AS "sortOrder", i.is_active AS "isActive", i.form_schema AS "formSchema",
   jsonb_array_length(i.approval_chain) AS "approvalSteps", i.approval_chain AS "approvalChain",
-  i.fulfilment_tasks AS "fulfilmentTasks"`;
+  i.fulfilment_tasks AS "fulfilmentTasks", i.category,
+  (SELECT count(*)::int FROM service_catalog_requests x WHERE x.item_id = i.id) AS "requestCount"`;
 
 async function catalogScope(): Promise<{ where: string; params: unknown[] }> {
-  const dept = await itDepartmentId();
-  await ensureItCatalog(dept);
-  return { where: `(i.category = 'IT' OR i.department_id = $1)`, params: [dept] };
+  const teams = await serviceDepartmentIds();
+  await ensureItCatalog(await itDepartmentId());
+  await ensureServiceCatalog();
+  await ensureKnowledge();
+  return {
+    where: `(i.category IN ('IT','Admin','HR','Finance','Learning','Facilities','Workforce') OR i.department_id = ANY($1))`,
+    params: [teams],
+  };
 }
 
 router.get("/it/catalog", async (req: AuthenticatedRequest, res) => {
@@ -112,10 +152,78 @@ router.get("/it/catalog/:id", async (req: AuthenticatedRequest, res) => {
   }
 });
 
-router.post("/it/catalog/:id/request", async (req: AuthenticatedRequest, res) => {
+/* ── People (magistick directory) and "requested for" ─────────────────── */
+
+type Person = { name: string; email: string; department: string | null; title: string | null };
+const PEOPLE_COLS = "name, email, department, title";
+
+/** Search the full employee directory (magistick), not just people who have opened OrbitDesk. */
+router.get("/it/directory", async (req: AuthenticatedRequest, res) => {
   try {
-    const itemId = Number(req.params.id);
-    const request = await createRequestItem(itemId, req.user!.id, req.body?.form_data);
+    const q = String(req.query.q ?? "").trim().slice(0, 60);
+    if (q.length < 2) return res.json({ people: [] });
+    const { rows } = await pool.query(
+      `SELECT ${PEOPLE_COLS} FROM mg_users WHERE status = 'active' AND (name LIKE $1 OR email LIKE $1)
+         AND lower(email) <> lower($2)
+       ORDER BY name LIMIT 12`,
+      [`%${q}%`, req.user!.email],
+    );
+    res.json({ people: rows as Person[] });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+/** My team: the people who report to me, plus the people who share my manager. */
+router.get("/it/directory/team", async (req: AuthenticatedRequest, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT ${PEOPLE_COLS} FROM mg_users u
+       WHERE u.status = 'active' AND lower(u.email) <> lower($1) AND (
+         u.manager_id = (SELECT id FROM mg_users WHERE lower(email) = lower($1) LIMIT 1)
+         OR (u.manager_id IS NOT NULL AND u.manager_id = (SELECT manager_id FROM mg_users WHERE lower(email) = lower($1) LIMIT 1)))
+       ORDER BY u.name LIMIT 200`,
+      [req.user!.email],
+    );
+    res.json({ people: rows as Person[] });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+/** OrbitDesk account id for a directory person (created on first use), so they can follow the ticket. */
+router.post("/it/directory/resolve", async (req: AuthenticatedRequest, res) => {
+  try {
+    const email = String(req.body?.email ?? "").trim().toLowerCase();
+    const user = EMAIL_RE.test(email) ? await userForMagistickEmail(email) : null;
+    res.json({ userId: user?.id ?? null });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+type RequestedFor = { mode: "me" | "team" | "other"; name: string; email: string; userId: number | null };
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+/** Validates who a request is for. Employees resolve to their account so they can follow it too. */
+async function requestedFor(raw: unknown, me: User): Promise<RequestedFor | null> {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const mode = r.mode === "team" || r.mode === "other" ? r.mode : "me";
+  if (mode === "me") return null;
+  const email = String(r.email ?? "").trim().toLowerCase().slice(0, 254);
+  const name = String(r.name ?? "").trim().slice(0, 120);
+  if (!EMAIL_RE.test(email) || name.length < 2) throw new CatalogError(400, "Tell us the person's name and work email");
+  if (email === me.email.toLowerCase()) return null;
+  const user = await userForMagistickEmail(email);
+  if (mode === "team" && !user) throw new CatalogError(400, "Pick someone from your team list");
+  return { mode, name: user?.name ?? name, email, userId: user?.id ?? null };
+}
+
+async function raiseRequest(itemId: number, me: User, formData: unknown, forWhom: RequestedFor | null, cc: string[] = []) {
+  const data = formData && typeof formData === "object" ? { ...(formData as Record<string, unknown>) } : {};
+  if (forWhom) data._requested_for = forWhom;
+  if (cc.length) data._cc = cc;
+  const request = await createRequestItem(itemId, me.id, data);
     const { rows } = await pool.query(`SELECT fulfilment_tasks FROM service_catalog_items WHERE id = $1`, [itemId]);
     const tasks: unknown = rows[0]?.fulfilment_tasks;
     if (Array.isArray(tasks)) {
@@ -128,7 +236,40 @@ router.post("/it/catalog/:id/request", async (req: AuthenticatedRequest, res) =>
         }
       }
     }
+  void mailRequestCreated(request.id);
+  return request;
+}
+
+router.post("/it/catalog/:id/request", async (req: AuthenticatedRequest, res) => {
+  try {
+    const forWhom = await requestedFor(req.body?.requested_for, req.user!);
+    const cc = cleanCc(req.body?.cc, [req.user!.email, forWhom?.email ?? ""]);
+    const request = await raiseRequest(Number(req.params.id), req.user!, req.body?.form_data, forWhom, cc);
     res.status(201).json({ request: { id: request.id, requestNumber: request.request_number } });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+/** Service cart: several catalog items at once, all for the same person. Each becomes its own request. */
+router.post("/it/cart/checkout", async (req: AuthenticatedRequest, res) => {
+  try {
+    const lines = Array.isArray(req.body?.items) ? req.body.items.slice(0, 15) : [];
+    if (!lines.length) return res.status(400).json({ error: "Your cart is empty" });
+    const forWhom = await requestedFor(req.body?.requested_for, req.user!);
+    const cc = cleanCc(req.body?.cc, [req.user!.email, forWhom?.email ?? ""]);
+    const done: { itemId: number; id: number; requestNumber: string }[] = [];
+    const failed: { itemId: number; error: string }[] = [];
+    for (const line of lines) {
+      const itemId = Number(line?.itemId);
+      try {
+        const r = await raiseRequest(itemId, req.user!, line?.form_data, forWhom, cc);
+        done.push({ itemId, id: r.id, requestNumber: r.request_number });
+      } catch (err) {
+        failed.push({ itemId, error: err instanceof CatalogError ? err.message : "Could not submit this item" });
+      }
+    }
+    res.status(done.length ? 201 : 400).json({ requests: done, failed });
   } catch (err) {
     fail(res, err);
   }
@@ -172,14 +313,16 @@ const STAGE_SQL = `CASE
     ELSE 'in_progress' END`;
 
 const REQUEST_COLS = `r.id, r.request_number AS "requestNumber", r.status, ${STAGE_SQL} AS stage,
+  JSON_UNQUOTE(JSON_EXTRACT(r.form_data, '$._requested_for.name')) AS "requestedForName",
   r.form_data AS "formData", r.created_at AS "createdAt", r.updated_at AS "updatedAt",
   i.id AS "itemId", i.name AS "itemName", i.icon AS "itemIcon", i.kind AS "itemKind", i.delivery,
-  u.id AS "requesterId", u.name AS "requesterName",
+  u.id AS "requesterId", u.name AS "requesterName", u.email AS "requesterEmail",
   t.id AS "ticketId", t.ticket_number AS "ticketNumber", t.status AS "ticketStatus",
   (SELECT count(*)::int FROM it_request_tasks k WHERE k.request_id = r.id) AS "tasksTotal",
   (SELECT count(*)::int FROM it_request_tasks k WHERE k.request_id = r.id AND k.done) AS "tasksDone",
   (SELECT a.approver_role FROM approvals a WHERE a.entity_type = 'catalog_request'
      AND a.entity_id = r.id::text AND a.status = 'pending' ORDER BY a.step_order LIMIT 1) AS "waitingOn"`;
+const FOR_EMAIL = `lower(JSON_UNQUOTE(JSON_EXTRACT(r.form_data, '$._requested_for.email')))`;
 const REQUEST_FROM = `FROM service_catalog_requests r
   JOIN service_catalog_items i ON i.id = r.item_id
   LEFT JOIN users u ON u.id = r.requester_id
@@ -192,8 +335,9 @@ router.get("/it/requests", async (req: AuthenticatedRequest, res) => {
     let cond = where;
     const everyone = req.query.scope === "all" && (await isAgent(req.user!));
     if (!everyone) {
-      vals.push(req.user!.id);
-      cond += ` AND r.requester_id = $${vals.length}`;
+      // mine, or raised for me by someone else
+      vals.push(req.user!.id, req.user!.email.toLowerCase());
+      cond += ` AND (r.requester_id = $${vals.length - 1} OR ${FOR_EMAIL} = $${vals.length})`;
     }
     const stage = String(req.query.stage ?? "");
     if (["awaiting_approval", "queued", "in_progress", "done", "rejected", "cancelled"].includes(stage)) {
@@ -210,6 +354,59 @@ router.get("/it/requests", async (req: AuthenticatedRequest, res) => {
   }
 });
 
+/* ── My tickets / My team / CC'd to me ───────────────────────────────── */
+
+const CC_HAS = (col: string, n: number) => `JSON_CONTAINS(COALESCE(${col}, '[]'), JSON_QUOTE($${n}))`;
+
+router.get("/it/feed", async (req: AuthenticatedRequest, res) => {
+  try {
+    const scope = req.query.scope === "team" ? "team" : req.query.scope === "cc" ? "cc" : "mine";
+    const me = req.user!.email.toLowerCase();
+    const team = scope === "team" ? await reportEmails(me) : [];
+    if (scope === "team" && !team.length) return res.json({ requests: [], issues: [], hasTeam: false });
+    const { where, params } = await catalogScope();
+    const rv = [...params];
+    let rc = where;
+    if (scope === "mine") {
+      rv.push(req.user!.id, me);
+      rc += ` AND (r.requester_id = $${rv.length - 1} OR ${FOR_EMAIL} = $${rv.length})`;
+    } else if (scope === "team") {
+      rv.push(team);
+      rc += ` AND (lower(u.email) = ANY($${rv.length}) OR ${FOR_EMAIL} = ANY($${rv.length}))
+              AND i.name NOT LIKE '%onfidential%' AND i.name NOT LIKE '%rivate%'`;
+    } else {
+      rv.push(me);
+      rc += ` AND ${CC_HAS("JSON_EXTRACT(r.form_data, '$._cc')", rv.length)}`;
+    }
+    const tv: unknown[] = [];
+    let tc: string;
+    if (scope === "mine") {
+      tv.push(req.user!.id);
+      tc = `(t.created_by_id = $1 OR t.raised_for_user_id = $1)`;
+    } else if (scope === "team") {
+      tv.push(team);
+      tc = `(lower(cu.email) = ANY($1) OR lower(t.raised_for_email) = ANY($1)) AND NOT JSON_CONTAINS(COALESCE(t.tags, '[]'), '"confidential"')`;
+    } else {
+      tv.push(me);
+      tc = CC_HAS("t.cc_emails", 1);
+    }
+    const [requests, issues] = await Promise.all([
+      pool.query(`SELECT ${REQUEST_COLS} ${REQUEST_FROM} WHERE ${rc} ORDER BY r.created_at DESC LIMIT 200`, rv),
+      pool.query(
+        `SELECT t.id, t.ticket_number AS "ticketNumber", t.subject, t.status, t.priority, t.category, t.subcategory,
+                t.created_at AS "createdAt", t.updated_at AS "updatedAt", cu.name AS "createdByName", t.raised_for_name AS "raisedForName"
+         FROM tickets t LEFT JOIN users cu ON cu.id = t.created_by_id
+         WHERE ${tc} AND NOT JSON_CONTAINS(COALESCE(t.tags, '[]'), '"catalog-request"')
+         ORDER BY t.created_at DESC LIMIT 200`,
+        tv,
+      ),
+    ]);
+    res.json({ requests: requests.rows, issues: issues.rows, hasTeam: scope !== "team" || team.length > 0 });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
 async function loadRequest(id: number) {
   const { rows } = await pool.query(`SELECT ${REQUEST_COLS}, i.form_schema AS "formSchema" ${REQUEST_FROM} WHERE r.id = $1`, [id]);
   return rows[0] ?? null;
@@ -218,10 +415,19 @@ async function loadRequest(id: number) {
 router.get("/it/requests/:id", async (req: AuthenticatedRequest, res) => {
   try {
     const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) return res.status(404).json({ error: "Not found" });
     const request = await loadRequest(id);
     if (!request) return res.status(404).json({ error: "Not found" });
     const agent = await isAgent(req.user!);
-    if (!agent && request.requesterId !== req.user!.id) return res.status(404).json({ error: "Not found" });
+    const me = req.user!.email.toLowerCase();
+    const form = (typeof request.formData === "string" ? JSON.parse(request.formData) : request.formData ?? {}) as Record<string, any>;
+    const forEmail = String(form._requested_for?.email ?? "").toLowerCase();
+    const inCc = Array.isArray(form._cc) && form._cc.map((e: unknown) => String(e).toLowerCase()).includes(me);
+    const allowed =
+      agent || request.requesterId === req.user!.id || forEmail === me || inCc ||
+      (!/confidential|private/i.test(String(request.itemName)) &&
+        (await reportEmails(me)).some((e) => e === forEmail || e === String(request.requesterEmail ?? "").toLowerCase()));
+    if (!allowed) return res.status(404).json({ error: "Not found" });
     const [approvals, tasks] = await Promise.all([
       pool.query(
         `SELECT a.id, a.step_order AS "step", a.approver_role AS "role", a.status, a.decided_at AS "decidedAt",
@@ -291,6 +497,7 @@ router.patch(
          VALUES ($1, $2, false, $3)`,
         [request.ticketId, `All fulfilment steps for ${request.itemName} are complete.`, req.user!.id],
       );
+      void mailTicketStatus(request.ticketId, req.user!.id, request.ticketStatus, "resolved");
       resolved = true;
     }
     res.json({ ok: true, resolved });
@@ -373,7 +580,7 @@ router.post(
     const id = rows[0].id as number;
     if (!attrs.assetTag) {
       await pool.query(
-        `UPDATE configuration_items SET attributes = attributes || jsonb_build_object('assetTag', $2::text) WHERE id = $1`,
+        `UPDATE configuration_items SET attributes = JSON_MERGE_PATCH(COALESCE(attributes, '{}'), JSON_OBJECT('assetTag', $2)) WHERE id = $1`,
         [id, `DJ-${PREFIX[type]}-${String(id).padStart(4, "0")}`],
       );
     }
@@ -497,7 +704,7 @@ router.get("/it/status", async (_req: AuthenticatedRequest, res) => {
 router.get(
   "/it/overview",
   agentOnly(async (_req, res) => {
-    const dept = await itDepartmentId();
+    const dept = await serviceDepartmentIds();
     const { where, params } = await catalogScope();
     const [tickets, byPriority, requests, assets, incidents, problems, changes, approvals] = await Promise.all([
       pool.query(
@@ -506,12 +713,12 @@ router.get(
                 count(*) FILTER (WHERE status::text NOT IN ('resolved','closed') AND sla_breached)::int AS breached,
                 count(*) FILTER (WHERE status::text IN ('resolved','closed') AND updated_at > now() - interval '7 days')::int AS "resolved7d",
                 count(*) FILTER (WHERE created_at > now() - interval '7 days')::int AS "new7d"
-         FROM tickets WHERE department_id = $1`,
+         FROM tickets WHERE department_id = ANY($1)`,
         [dept],
       ),
       pool.query(
         `SELECT priority::text AS priority, count(*)::int AS n FROM tickets
-         WHERE department_id = $1 AND status::text NOT IN ('resolved','closed') GROUP BY 1`,
+         WHERE department_id = ANY($1) AND status::text NOT IN ('resolved','closed') GROUP BY 1`,
         [dept],
       ),
       pool.query(
@@ -563,10 +770,10 @@ router.get(
       `SELECT u.id, u.name, u.email, d.name AS "departmentName" FROM users u
        LEFT JOIN departments d ON d.id = u.department_id
        WHERE u.is_active AND ($1 = '' OR lower(u.name) LIKE $2 OR lower(u.email) LIKE $2)
-         AND (NOT $3::boolean OR (u.department_id = $4 AND u.role IN ('agent','manager','admin','super_admin'))
+         AND (NOT $3::boolean OR (u.department_id = ANY($4) AND u.role IN ('agent','manager','admin','super_admin'))
               OR u.role IN ('admin','super_admin') AND $3::boolean)
        ORDER BY u.name LIMIT 30`,
-      [q, `%${q}%`, team, await itDepartmentId()],
+      [q, `%${q}%`, team, await serviceDepartmentIds()],
     );
     res.json({ people: rows });
   }),

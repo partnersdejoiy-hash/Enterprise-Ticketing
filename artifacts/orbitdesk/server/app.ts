@@ -1,3 +1,4 @@
+import { siteFromHost } from "./lib/site.js";
 import express, {
   type Request,
   type Response,
@@ -16,6 +17,8 @@ import {
 } from "./lib/rate-limit.js";
 
 const app = express();
+// orbitdesk.dejoiy.com and serve-me-now.dejoiy.com share this process; the host picks the site
+app.use(siteFromHost);
 
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
@@ -30,9 +33,9 @@ app.use(
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         // Vite + shadcn inject runtime styles; allow inline styles only.
-        styleSrc: ["'self'", "'unsafe-inline'"],
+        styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         imgSrc: ["'self'", "data:", "blob:"],
-        fontSrc: ["'self'", "data:"],
+        fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
@@ -57,9 +60,13 @@ app.use((req, res, next) => {
     !req.path.startsWith("/api/webhooks/")
   ) {
     const origin = req.get("Origin");
-    const allowed =
-      process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`;
-    if (origin && origin !== allowed) {
+    const host = (req.get("x-forwarded-host") || req.get("host") || "").split(",")[0].trim();
+    const allowed = new Set([
+      process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`,
+      `https://${host}`,
+      ...(process.env.EXTRA_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+    ]);
+    if (origin && !allowed.has(origin)) {
       res.status(403).json({ error: "Invalid request origin" });
       return;
     }
@@ -101,6 +108,10 @@ app.use("/api", (_req, _res, next) => {
   );
 });
 app.use("/api", router);
+// unknown API routes answer as an API (JSON 404), never with the web app's HTML
+app.use("/api", (_req: Request, res: Response) => {
+  res.status(404).json({ error: "Not found" });
+});
 
 if (
   (process.env.NODE_ENV === "production" || process.env.STATIC_DIR) &&
@@ -110,7 +121,14 @@ if (
   const staticPath =
     process.env.STATIC_DIR ||
     path.resolve(process.cwd(), "artifacts/orbitdesk/dist/public");
-  app.use(express.static(staticPath));
+  // logos and images may be shown by magistick and the other DEJOIY apps
+  app.use(
+    express.static(staticPath, {
+      setHeaders: (res, file) => {
+        if (/\.(png|svg|jpe?g|webp|ico)$/i.test(file)) res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+      },
+    }),
+  );
   app.get("/{*path}", (_req: Request, res: Response) => {
     res.sendFile(path.join(staticPath, "index.html"));
   });

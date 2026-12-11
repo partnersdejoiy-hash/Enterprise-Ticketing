@@ -12,6 +12,7 @@
  *   | "catalog.request_rejected" | "catalog.fulfilled" | "ticket.created"
  */
 
+import { mailApprovalNeeded, mailRequestDecision } from "./servicedesk-mail.js";
 import { randomBytes } from "node:crypto";
 import { pool } from "@workspace/db";
 import { emitEvent } from "./orbit-events.js";
@@ -279,6 +280,12 @@ function formatValue(v: unknown): string {
   return String(v);
 }
 
+type ForWhom = { mode: string; name: string; email: string; userId: number | null };
+function forWhom(data: Record<string, unknown>): ForWhom | null {
+  const f = data._requested_for as ForWhom | undefined;
+  return f && typeof f.email === "string" ? f : null;
+}
+
 function renderFulfillmentDescription(args: {
   itemName: string;
   requestNumber: string;
@@ -291,12 +298,13 @@ function renderFulfillmentDescription(args: {
     `Item: ${args.itemName}`,
     `Request: ${args.requestNumber}`,
     `Requested by: ${args.requesterName ?? "Unknown"}`,
+    ...(forWhom(args.formData) ? [`Requested for: ${forWhom(args.formData)!.name} <${forWhom(args.formData)!.email}> (${forWhom(args.formData)!.mode === "team" ? "team member" : "someone else"})`] : []),
     "",
     "Request details:",
   ];
   const fields: Pick<CatalogFormField, "name" | "label">[] =
     args.schema?.fields ??
-    Object.keys(args.formData).map((k) => ({ name: k, label: k }));
+    Object.keys(args.formData).filter((k) => !k.startsWith("_")).map((k) => ({ name: k, label: k }));
   for (const f of fields) {
     lines.push(`- ${f.label}: ${formatValue(args.formData[f.name])}`);
   }
@@ -415,6 +423,8 @@ export async function createRequestItem(
 
   if (autoFulfill) {
     await fulfillRequest(request.id, requesterId, db);
+  } else {
+    void mailApprovalNeeded(request.id);
   }
   return request;
 }
@@ -541,6 +551,8 @@ export async function decideApproval(
   if (fulfill) {
     await fulfillRequest(requestId, approverUser.id, db);
   }
+  if (request.status === "in_approval") void mailApprovalNeeded(requestId);
+  else void mailRequestDecision(requestId, decision, approverUser.id, comment ?? null);
   return request;
 }
 
@@ -626,8 +638,8 @@ export async function fulfillRequest(
         const { rows: ins } = await client.query(
           `INSERT INTO tickets
              (ticket_number, subject, description, priority, status,
-              department_id, created_by_id, tags)
-           VALUES ($1, $2, $3, 'medium', 'open', $4, $5, $6)
+              department_id, created_by_id, tags, raised_for_user_id, raised_for_name, raised_for_email, cc_emails)
+           VALUES ($1, $2, $3, 'medium', 'open', $4, $5, $6, $7, $8, $9, $10)
            RETURNING id, ticket_number`,
           [
             ticketNumber,
@@ -635,7 +647,11 @@ export async function fulfillRequest(
             description,
             item.department_id ?? null,
             request.requester_id,
-            ["catalog-request"],
+            /confidential|private/i.test(String(item.name)) ? ["catalog-request", "confidential"] : ["catalog-request"],
+            forWhom(formData)?.userId ?? null,
+            forWhom(formData)?.name ?? null,
+            forWhom(formData)?.email ?? null,
+            JSON.stringify(Array.isArray(formData._cc) ? formData._cc : []),
           ],
         );
         ticketRow = ins[0];
@@ -655,6 +671,7 @@ export async function fulfillRequest(
     return ticketRow;
   });
 
+  // no "ticket created" mail here: the request and approval mails already told them
   await emitEvent({
     type: "catalog.fulfilled",
     entityType: "catalog_request",

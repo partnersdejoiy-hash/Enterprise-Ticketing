@@ -1,6 +1,7 @@
+import { useEffect } from "react";
 import { Route, Switch } from "wouter";
 import {
-  PortalArticle, PortalCatalog, PortalCatalogItem, PortalHome, PortalKnowledge, PortalMy, PortalReport, PortalStatus,
+  PortalArticle, PortalCart, PortalCatalog, PortalCatalogItem, PortalHome, PortalKnowledge, PortalMy, PortalReport, PortalStatus,
 } from "./portal";
 import { IssueDetail, RequestDetail } from "./work";
 import {
@@ -10,12 +11,17 @@ import {
 import { PortalLayout } from "./ItLayout";
 import { Empty } from "./ui";
 
-/** DEJOIY IT: the employee portal under /it and the IT console under /it/console. */
+/** serve-me-now: the employee portal under /it and the team console under /it/console. */
 export default function ItApp() {
+  useEffect(() => {
+    document.title = "serve-me-now · DEJOIY";
+    document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]')?.setAttribute("href", "/serve-me-now-mark.svg");
+  }, []);
   return (
     <Switch>
       <Route path="/it" component={PortalHome} />
       <Route path="/it/catalog" component={PortalCatalog} />
+      <Route path="/it/cart" component={PortalCart} />
       <Route path="/it/catalog/:id" component={PortalCatalogItem} />
       <Route path="/it/report" component={PortalReport} />
       <Route path="/it/my" component={PortalMy} />
@@ -41,7 +47,7 @@ export default function ItApp() {
       <Route>
         <PortalLayout>
           <Empty title="That page doesn't exist">
-            <a href="/it" className="it-link">Back to IT home</a>
+            <a href="/it" className="it-link">Back to serve-me-now</a>
           </Empty>
         </PortalLayout>
       </Route>

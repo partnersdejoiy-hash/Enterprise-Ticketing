@@ -140,23 +140,27 @@ export async function analyzeOperationalRisks(
   }
 
   // 3. Emerging keywords in ticket subjects: last 7d vs prior 21d.
-  const { rows: kwRows } = await pool.query(
-    `SELECT kw AS keyword,
-            COUNT(*) FILTER (WHERE created_at >= now() - interval '7 days') AS c7,
-            COUNT(*) FILTER (WHERE created_at >= now() - interval '28 days'
-                             AND created_at < now() - interval '7 days') AS c21
-     FROM (
-       SELECT DISTINCT t.id, t.created_at, w AS kw
-       FROM tickets t,
-            unnest(string_to_array(
-              lower(regexp_replace(t.subject, '[^a-z0-9 ]', ' ', 'g')), ' ')) AS w
-       WHERE t.created_at >= now() - interval '28 days'
-         AND length(w) >= 4
-     ) k
-     GROUP BY kw
-     ORDER BY c7 DESC
-     LIMIT 50`,
+  // Counted in JS: MariaDB has no unnest/string_to_array.
+  const { rows: subjRows } = await pool.query(
+    `SELECT id, subject, created_at >= now() - interval '7 days' AS recent
+     FROM tickets WHERE created_at >= now() - interval '28 days'`,
   );
+  const kwCounts = new Map<string, { c7: number; c21: number }>();
+  for (const t of subjRows) {
+    const words = new Set(
+      String(t.subject ?? "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(" ").filter((w) => w.length >= 4),
+    );
+    for (const w of words) {
+      const c = kwCounts.get(w) ?? { c7: 0, c21: 0 };
+      if (t.recent) c.c7++;
+      else c.c21++;
+      kwCounts.set(w, c);
+    }
+  }
+  const kwRows = [...kwCounts.entries()]
+    .map(([keyword, c]) => ({ keyword, ...c }))
+    .sort((x, y) => y.c7 - x.c7)
+    .slice(0, 50);
   for (const r of kwRows) {
     const c7 = Number(r.c7);
     const c21 = Number(r.c21);

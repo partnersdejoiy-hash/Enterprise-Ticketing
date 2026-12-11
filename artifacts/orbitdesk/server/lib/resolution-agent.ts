@@ -469,8 +469,8 @@ export async function executePlan(
           if (!tag) throw httpError(400, "add_tag requires params.tag");
           await client.query(
             `UPDATE tickets
-             SET tags = CASE WHEN NOT (tags @> ARRAY[$1]::text[])
-                             THEN array_append(tags, $1) ELSE tags END
+             SET tags = CASE WHEN NOT JSON_CONTAINS(COALESCE(tags, '[]'), JSON_QUOTE($1))
+                             THEN JSON_ARRAY_APPEND(COALESCE(tags, '[]'), '$', $1) ELSE tags END
              WHERE id = $2`,
             [tag, plan.ticket_id],
           );

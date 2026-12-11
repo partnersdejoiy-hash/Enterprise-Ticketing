@@ -1,4 +1,4 @@
-import {
+import { jsonb,
   pgTable,
   serial,
   text,
@@ -37,14 +37,14 @@ export const ticketsTable = pgTable("tickets", {
   assigneeId: integer("assignee_id"),
   assignedAiWorkerId: integer("assigned_ai_worker_id"),
   createdById: integer("created_by_id").notNull(),
-  tags: text("tags").array().notNull().default([]),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
   slaBreached: boolean("sla_breached").notNull().default(false),
   slaDeadline: timestamp("sla_deadline"),
   raisedForUserId: integer("raised_for_user_id"),
-  taggedUserIds: integer("tagged_user_ids").array().notNull().default([]),
+  taggedUserIds: jsonb("tagged_user_ids").$type<number[]>().notNull().default([]),
   raisedForName: text("raised_for_name"),
   raisedForEmail: text("raised_for_email"),
-  ccEmails: text("cc_emails").array().notNull().default([]),
+  ccEmails: jsonb("cc_emails").$type<string[]>().notNull().default([]),
   // Request taxonomy chosen by the requester (e.g. raised from magistick):
   // category "HR", subcategory "Payslip query". Free text, max 80 chars each.
   category: text("category"),

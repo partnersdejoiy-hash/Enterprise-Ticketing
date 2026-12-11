@@ -9,6 +9,7 @@ import {
   sql,
 } from "@workspace/db";
 import type { Response, NextFunction } from "express";
+import { seesTicketAsCcOrManager } from "./team.js";
 import type { AuthenticatedRequest } from "../middlewares/auth.js";
 type User = typeof usersTable.$inferSelect;
 // Reporting relationships, rather than job titles, define a person's team.
@@ -22,7 +23,7 @@ export function ticketScope(user: User) {
   if (["admin", "super_admin"].includes(user.role)) return sql`true`;
   const people =
     user.role === "external" ? sql`SELECT ${user.id}::integer` : teamIds(user);
-  const personal = sql`(${ticketsTable.createdById} IN (${people}) OR ${ticketsTable.raisedForUserId} IN (${people}) OR EXISTS(SELECT 1 FROM unnest(${ticketsTable.taggedUserIds}) tagged(id) WHERE tagged.id IN (${people})))`;
+  const personal = sql`(${ticketsTable.createdById} IN (${people}) OR ${ticketsTable.raisedForUserId} IN (${people}) OR EXISTS(SELECT 1 FROM users tagged WHERE tagged.id IN (${people}) AND JSON_CONTAINS(COALESCE(${ticketsTable.taggedUserIds}, '[]'), CAST(tagged.id AS CHAR))))`;
   const handling =
     ["agent", "manager"].includes(user.role) && user.departmentId
       ? eq(ticketsTable.departmentId, user.departmentId)
@@ -68,15 +69,25 @@ export async function ticketAccess(
       .limit(1);
     id = attachment?.ticketId ?? 0;
   }
-  if (!req.user || !(await canAccessTicket(req.user, id))) {
+  if (!req.user) {
     res.status(404).json({ error: "Ticket not found" });
     return;
+  }
+  if (!(await canAccessTicket(req.user, id))) {
+    // people in CC and managers of the requester may read and reply, nothing more
+    const readsOrReplies = req.method === "GET" || (req.method === "POST" && req.originalUrl.split("?")[0].endsWith("/comments"));
+    if (!(readsOrReplies && Number.isSafeInteger(id) && id > 0 && (await seesTicketAsCcOrManager(req.user, id)))) {
+      res.status(404).json({ error: "Ticket not found" });
+      return;
+    }
   }
   const staff = await handlesTicket(req.user, id);
   if (
     !staff &&
     req.method !== "GET" &&
     !req.originalUrl.split("?")[0].endsWith("/comments") &&
+    // the requester rates their own resolved ticket (the route checks it is theirs)
+    !(req.method === "POST" && req.originalUrl.split("?")[0].endsWith("/rating")) &&
     !(
       req.method === "POST" &&
       req.originalUrl.split("?")[0].endsWith("/attachments")

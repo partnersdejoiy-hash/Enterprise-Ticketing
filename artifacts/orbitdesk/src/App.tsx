@@ -32,6 +32,7 @@ const SlaPolicies = lazy(() => import("@/pages/SlaPolicies"));
 const Risks = lazy(() => import("@/pages/Risks"));
 const RootCause = lazy(() => import("@/pages/RootCause"));
 const Knowledge = lazy(() => import("@/pages/Knowledge"));
+const KnowledgeArticle = lazy(() => import("@/pages/KnowledgeArticle"));
 const PublicRequest = lazy(() => import("@/pages/PublicRequest"));
 const ServiceCatalog = lazy(() => import("@/pages/ServiceCatalog"));
 const CommandCenter = lazy(() => import("@/pages/CommandCenter"));
@@ -103,7 +104,15 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 }
 
 const Integrations = lazy(() => import("@/pages/Integrations"));
+// serve-me-now.dejoiy.com is its own website: only the portal, never OrbitDesk's agent screens
+const SERVE_ME_NOW_SITE = /^serve-me-now\./.test(window.location.hostname);
+
 function Router() {
+  const [location] = useLocation();
+  if (SERVE_ME_NOW_SITE && location !== "/" && location !== "/change-password" && !location.startsWith("/it")) {
+    window.location.replace("/it");
+    return null;
+  }
   return (
     <Switch>
       <Route path="/" component={Login} />
@@ -212,6 +221,11 @@ function Router() {
       <Route path="/intelligence/root-cause">
         <AuthGuard>
           <RootCause />
+        </AuthGuard>
+      </Route>
+      <Route path="/knowledge/:id">
+        <AuthGuard>
+          <KnowledgeArticle />
         </AuthGuard>
       </Route>
       <Route path="/knowledge">

@@ -74,7 +74,7 @@ const allNavItems: NavItem[] = [
     href: "/command-center",
     icon: Gauge,
     roles: ["super_admin", "admin", "manager"],
-    sectionHeader: "Intelligence",
+    sectionHeader: "Work",
   },
   { name: "Tickets", href: "/tickets", icon: Ticket, roles: null },
   { name: "Service Catalog", href: "/catalog", icon: LayoutGrid, roles: null },
@@ -340,17 +340,17 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="flex items-center gap-2.5 flex-1">
           <div className="relative flex-shrink-0">
             <img
-              src="/dejoiy-official-logo.png"
-              alt="Dejoiy"
-              className="w-16 h-11 rounded-xl object-contain bg-white ring-1 ring-sidebar-primary/30 shadow-[0_0_24px_-6px_rgba(255,196,0,0.55)]"
+              src="/orbitdesk-mark.svg"
+              alt=""
+              className="orbit-mark h-11 w-11"
             />
           </div>
           <div className="flex flex-col leading-none">
             <span className="text-[9px] font-bold text-sidebar-primary uppercase tracking-widest">
               Dejoiy
             </span>
-            <span className="font-serif font-semibold text-base text-sidebar-foreground tracking-tight">
-              OrbitDesk
+            <span className="orbit-wordmark">
+              orbit<span>desk</span><i>.</i>
             </span>
           </div>
         </div>
@@ -383,7 +383,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 }`}
               >
                 <item.icon
-                  className={`h-4 w-4 flex-shrink-0 ${isActive ? "text-sidebar-primary" : ""} ${isZap && !isActive ? "text-orange-400" : ""}`}
+                  className={`h-4 w-4 flex-shrink-0 ${isZap && !isActive ? "text-orange-400" : ""}`}
                 />
                 <span className="flex-1 text-sm">{item.name}</span>
                 {isZap && !isActive && (
@@ -391,7 +391,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     AUTO
                   </span>
                 )}
-                {isActive && <ChevronRight className="h-3.5 w-3.5 opacity-40" />}
+                {isActive && <ChevronRight className="h-3.5 w-3.5" />}
               </Link>
             </React.Fragment>
           );

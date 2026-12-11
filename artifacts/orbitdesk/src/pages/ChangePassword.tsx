@@ -43,7 +43,7 @@ export default function ChangePassword() {
   return (
     <main className="password-page">
       <div className="password-card">
-        <img src="/dejoiy-official-logo.png" alt="DEJOIY" />
+        <img src="/orbitdesk-mark.svg" alt="" className="orbit-mark" />
         <span className="login-secure">
           <ShieldCheck size={16} /> YOUR ACCOUNT, PROTECTED
         </span>

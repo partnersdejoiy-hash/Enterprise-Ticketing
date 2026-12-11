@@ -29,12 +29,12 @@ export default function Dashboard() {
       <div className="workspace-page">
         <div className="workspace-heading">
           <div>
-            <p className="eyebrow">DEJOIY / SERVICE OPERATIONS</p>
-            <h1>A clear view. A better day.</h1>
-            <p>
-              Welcome back, {user?.name.split(" ")[0]}. Here’s the work that
-              needs your team.
-            </p>
+            <p className="eyebrow">DEJOIY · ORBITDESK</p>
+            <h1>
+              Hey {user?.name.split(" ")[0]}
+              <span className="hey-dot">.</span>
+            </h1>
+            <p>Here’s what needs your crew today.</p>
           </div>
           <Link href="/tickets/new" className="primary-action">
             <Plus size={17} /> New ticket
@@ -43,18 +43,18 @@ export default function Dashboard() {
         <section className="operations-banner">
           <div>
             <span className="banner-label">
-              <span /> YOUR OPERATIONS, CONNECTED
+              <span /> YOUR QUEUE, LIVE
             </span>
             <h2>
-              Great service starts
+              Less chaos.
               <br />
-              with clear ownership.
+              More closed tickets.
             </h2>
             <p>
-              One workspace for requests, evidence and the next right action.
+              Every request, its owner and the next move, in one orbit.
             </p>
             <Link href="/tickets">
-              Open your work queue <ArrowUpRight size={17} />
+              Open your queue <ArrowUpRight size={17} />
             </Link>
           </div>
           <div className="banner-visual" aria-hidden="true">

@@ -1,3 +1,5 @@
+import { KbBody } from "@/components/KbBody";
+import { CartPage, CcPicker, ForWhomPicker, ProductCard, TEAMS, forWhomPayload, forWhomReady, useCart, type ForWhom } from "./cart";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -24,11 +26,11 @@ const useMyRequests = () =>
 function useMyIssues() {
   const { data: session } = useItSession();
   return useQuery({
-    queryKey: ["it", "issues", "mine", session?.itDepartmentId],
+    queryKey: ["it", "issues", "mine"],
     enabled: !!session,
     queryFn: () =>
       itApi<{ tickets: Ticket[] }>(
-        `/api/tickets?view=mine&limit=50${session?.itDepartmentId ? `&departmentId=${session.itDepartmentId}` : ""}`,
+        "/api/tickets?view=mine&limit=50",
       ).then((d) => d.tickets),
   });
 }
@@ -79,8 +81,9 @@ export function PortalHome() {
   return (
     <PortalLayout>
       <section className="it-hero">
-        <h1>{first ? `How can IT help, ${first}?` : "How can IT help?"}</h1>
-        <p>Order equipment and software, get access, or report a problem. Every request is tracked to done.</p>
+        <img src="/smn-hero.svg" alt="" className="smn-hero-art" />
+        <h1>{first ? `What do you need, ${first}?` : "What do you need?"}</h1>
+        <p>Laptop, ID card, salary slip, cab, a broken AC: ask IT, Admin, HR or Finance here and follow every reply to done.</p>
         <form
           className="it-hero-search"
           role="search"
@@ -94,8 +97,8 @@ export function PortalHome() {
             autoFocus
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Try “laptop”, “VPN”, “password” or “headset”"
-            aria-label="Search IT services and help articles"
+            placeholder="Try “laptop”, “ID card”, “salary slip” or “cab”"
+            aria-label="Search services and help articles"
           />
         </form>
         {q.trim().length >= 2 && (
@@ -138,7 +141,7 @@ export function PortalHome() {
 
       <Link href="/it/status" className={`it-statusline ${outages ? "is-down" : ""}`}>
         {outages ? <TriangleAlert size={18} /> : <CheckCircle2 size={18} />}
-        {outages ? `${outages} service ${outages === 1 ? "issue is" : "issues are"} being worked on` : "All IT services are running normally"}
+        {outages ? `${outages} service ${outages === 1 ? "issue is" : "issues are"} being worked on` : "All services are running normally"}
         <ArrowRight size={16} className="ml-auto" />
       </Link>
 
@@ -216,14 +219,19 @@ export function PortalCatalog() {
   const search = useSearch();
   const [group, setGroup] = useState(new URLSearchParams(search).get("group") ?? "All");
   const [kind, setKind] = useState<"all" | "item" | "service">("all");
+  const [team, setTeam] = useState("All");
   const [q, setQ] = useState("");
   useEffect(() => setGroup(new URLSearchParams(search).get("group") ?? "All"), [search]);
 
   const items = catalog.data ?? [];
-  const groups = useMemo(() => ["All", ...Array.from(new Set(items.map((i) => i.group)))], [items]);
+  const groups = useMemo(
+    () => ["All", ...Array.from(new Set(items.filter((i) => team === "All" || i.category === team).map((i) => i.group)))],
+    [items, team],
+  );
   const shown = items.filter(
     (i) =>
       (group === "All" || i.group === group) &&
+      (team === "All" || i.category === team) &&
       (kind === "all" || i.kind === kind) &&
       (!q.trim() || `${i.name} ${i.description ?? ""}`.toLowerCase().includes(q.trim().toLowerCase())),
   );
@@ -231,7 +239,15 @@ export function PortalCatalog() {
 
   return (
     <PortalLayout>
-      <PageHead title="IT catalog">Equipment, software and services. Pick one, fill a short form, and follow it to done.</PageHead>
+      <PageHead title="Catalog">IT, Admin, HR, Finance and more. Add what you need to the cart and send it in one go.</PageHead>
+      <div className="smn-teams" role="tablist" aria-label="Team">
+        {["All", ...Object.keys(TEAMS)].map((t) => (
+          <button key={t} type="button" role="tab" aria-selected={team === t} onClick={() => { setTeam(t); setGroup("All"); }}>
+            {t === "All" ? "Everything" : TEAMS[t].label}
+            <span>{t === "All" ? items.length : items.filter((i) => i.category === t).length}</span>
+          </button>
+        ))}
+      </div>
       <div className="it-catalog">
         <aside className="it-catalog-side">
           <div className="it-field-search">
@@ -249,7 +265,7 @@ export function PortalCatalog() {
             {groups.map((g) => (
               <button key={g} type="button" className={group === g ? "is-active" : ""} onClick={() => setGroup(g)}>
                 {g}
-                <span>{g === "All" ? items.length : items.filter((i) => i.group === g).length}</span>
+                <span>{items.filter((i) => (team === "All" || i.category === team) && (g === "All" || i.group === g)).length}</span>
               </button>
             ))}
           </nav>
@@ -267,25 +283,11 @@ export function PortalCatalog() {
             Object.entries(byGroup).map(([g, list]) => (
               <section key={g} className="it-catalog-group">
                 <h2>{g}</h2>
-                <ul className="it-list">
+                <div className="smn-grid">
                   {list.map((i) => (
-                    <li key={i.id}>
-                      <Link href={`/it/catalog/${i.id}`} className="it-list-row it-catalog-row">
-                        <ItemIcon name={i.icon} size={48} />
-                        <span className="min-w-0 flex-1">
-                          <b>{i.name}</b>
-                          <span className="it-muted block">{i.description}</span>
-                        </span>
-                        <span className="it-catalog-meta">
-                          <span><Clock size={14} /> {i.delivery || "—"}</span>
-                          <span>
-                            <ShieldCheck size={14} /> {i.approvalSteps === 0 ? "No approval" : i.approvalSteps === 1 ? "1 approval" : `${i.approvalSteps} approvals`}
-                          </span>
-                        </span>
-                      </Link>
-                    </li>
+                    <ProductCard key={i.id} item={i} />
                   ))}
-                </ul>
+                </div>
               </section>
             ))
           )}
@@ -297,9 +299,9 @@ export function PortalCatalog() {
 
 const ROLE_LABEL: Record<string, string> = {
   manager: "Your manager",
-  admin: "IT administrator",
-  super_admin: "IT administrator",
-  agent: "IT agent",
+  admin: "Administrator",
+  super_admin: "Administrator",
+  agent: "Service agent",
 };
 export const roleLabel = (r: string) => ROLE_LABEL[r] ?? r.replace(/_/g, " ");
 
@@ -313,8 +315,17 @@ export function PortalCatalogItem() {
     queryFn: () => itApi<{ item: CatalogItem }>(`/api/it/catalog/${id}`).then((d) => d.item),
   });
   const [form, setForm] = useState<Record<string, unknown>>({});
+  const [forWhom, setForWhom] = useState<ForWhom>({ mode: "me", name: "", email: "" });
+  const [cc, setCc] = useState<string[]>([]);
+  const addToCart = useCart((s) => s.add);
+  const inCart = useCart((s) => s.lines.some((l) => l.itemId === Number(id)));
   const submit = useMutation({
-    mutationFn: () => send<{ request: { id: number; requestNumber: string } }>(`/api/it/catalog/${id}/request`, "POST", { form_data: form }),
+    mutationFn: () =>
+      send<{ request: { id: number; requestNumber: string } }>(`/api/it/catalog/${id}/request`, "POST", {
+        form_data: form,
+        requested_for: forWhomPayload(forWhom),
+        cc,
+      }),
     onSuccess: (d) => {
       cache.invalidateQueries({ queryKey: ["it", "requests"] });
       toast({ title: `${d.request.requestNumber} submitted`, description: "You can follow every step from here." });
@@ -359,8 +370,8 @@ export function PortalCatalogItem() {
                   </li>
                 ))}
               <li>
-                <b>IT fulfils it</b>
-                <span>{i.fulfilmentTasks.length ? i.fulfilmentTasks.join(" · ") : "An IT agent picks it up."}</span>
+                <b>The team fulfils it</b>
+                <span>{i.fulfilmentTasks.length ? i.fulfilmentTasks.join(" · ") : "An agent from the right team picks it up."}</span>
               </li>
               <li>
                 <b>Done</b>
@@ -376,14 +387,21 @@ export function PortalCatalogItem() {
             }}
           >
             <h2>Your request</h2>
+            <ForWhomPicker value={forWhom} onChange={setForWhom} />
+          <CcPicker value={cc} onChange={setCc} />
+            <CcPicker value={cc} onChange={setCc} />
             {i.formSchema.fields.length === 0 && <p className="it-muted">No details needed. Just submit.</p>}
             {i.formSchema.fields.map((f) => (
               <DynamicField key={f.name} field={f} value={form[f.name]} onChange={(v) => setForm((s) => ({ ...s, [f.name]: v }))} />
             ))}
             <ErrorNote error={submit.error} />
-            <button type="submit" className="it-btn it-btn-primary w-full justify-center" disabled={submit.isPending}>
+            <button type="submit" className="it-btn it-btn-primary w-full justify-center" disabled={submit.isPending || !forWhomReady(forWhom)}>
               {submit.isPending ? "Submitting…" : i.approvalSteps ? "Submit for approval" : "Submit request"}
             </button>
+            <button type="button" className="it-btn it-btn-quiet w-full justify-center" disabled={inCart} onClick={() => addToCart(i)}>
+              {inCart ? "In your cart" : "Add to cart instead"}
+            </button>
+            {inCart && <Link href="/it/cart" className="it-link block text-center">Go to cart</Link>}
           </form>
         </div>
       )}
@@ -406,21 +424,31 @@ export function PortalReport() {
   const [urgency, setUrgency] = useState(1);
   const kb = useKbSearch(subject);
   const priority = priorityFor(impact, urgency);
+  const [forWhom, setForWhom] = useState<ForWhom>({ mode: "me", name: "", email: "" });
+  const [cc, setCc] = useState<string[]>([]);
 
   const submit = useMutation({
-    mutationFn: () =>
-      send<Ticket>("/api/tickets", "POST", {
+    mutationFn: async () => {
+      const other = forWhom.mode !== "me";
+      const raisedForUserId = other
+        ? (await send<{ userId: number | null }>("/api/it/directory/resolve", "POST", { email: forWhom.email })).userId
+        : null;
+      return send<Ticket>("/api/tickets", "POST", {
+        ...(other ? { raisedForName: forWhom.name, raisedForEmail: forWhom.email, ...(raisedForUserId ? { raisedForUserId } : {}) } : {}),
+        ccEmails: cc,
         subject: subject.trim(),
         description: `${description.trim()}\n\nImpact: ${IMPACT[impact]}\nUrgency: ${URGENCY[urgency]}`,
         priority,
-        departmentId: session?.itDepartmentId ?? undefined,
+        departmentId:
+          session?.teams.find((t) => t.name === ISSUE_TYPES[type]?.team)?.id ?? session?.itDepartmentId ?? undefined,
         category: ISSUE_TYPES[type]?.name,
         subcategory: sub || undefined,
         tags: ["it-portal"],
-      }),
+      });
+    },
     onSuccess: (t) => {
       cache.invalidateQueries({ queryKey: ["it", "issues"] });
-      toast({ title: "Issue reported", description: "IT has it. You'll see every update here." });
+      toast({ title: "Issue reported", description: "The team has it. You'll see every update here." });
       navigate(`/it/issues/${t.id}`);
     },
   });
@@ -436,6 +464,7 @@ export function PortalReport() {
             submit.mutate();
           }}
         >
+          <ForWhomPicker value={forWhom} onChange={setForWhom} />
           <fieldset>
             <legend className="it-h2">What's it about?</legend>
             <div className="it-tiles">
@@ -492,8 +521,8 @@ export function PortalReport() {
           </fieldset>
           <ErrorNote error={submit.error} />
           <div className="flex flex-wrap items-center gap-4">
-            <button type="submit" className="it-btn it-btn-primary" disabled={submit.isPending || type < 0}>
-              {submit.isPending ? "Sending…" : "Send to IT"}
+            <button type="submit" className="it-btn it-btn-primary" disabled={submit.isPending || type < 0 || !forWhomReady(forWhom)}>
+              {submit.isPending ? "Sending…" : "Send it"}
             </button>
             <span className="it-muted text-[14px]">
               It will be logged as {priorityChip(priority)} {PRIORITY[priority].tone === "red" ? "and paged to the on-shift team." : ""}
@@ -513,17 +542,56 @@ export function PortalReport() {
 
 /* ── My requests ───────────────────────────────────────────────────── */
 
+type Scope = "mine" | "team" | "cc";
+const SCOPES: { id: Scope; label: string; hint: string }[] = [
+  { id: "mine", label: "My tickets", hint: "Raised by you or for you" },
+  { id: "team", label: "My team", hint: "Raised by or for people who report to you" },
+  { id: "cc", label: "CC'd to me", hint: "Others added you to these" },
+];
+
 export function PortalMy() {
   const [tab, setTab] = useState<"requests" | "issues" | "devices">("requests");
-  const requests = useMyRequests();
-  const issues = useMyIssues();
+  const [scope, setScope] = useState<Scope>(() => {
+    const s = new URLSearchParams(window.location.search).get("scope");
+    return s === "team" || s === "cc" ? s : "mine";
+  });
+  const feed = useQuery({
+    queryKey: ["it", "feed", scope],
+    queryFn: () => itApi<{ requests: (ItRequest & { requesterName?: string | null; requestedForName?: string | null })[]; issues: (Ticket & { createdByName?: string | null; raisedForName?: string | null })[]; hasTeam: boolean }>(`/api/it/feed?scope=${scope}`),
+  });
+  const requests = { isLoading: feed.isLoading, data: feed.data?.requests };
+  const issues = { isLoading: feed.isLoading, data: feed.data?.issues };
+  const others = scope !== "mine";
   const devices = useQuery({ queryKey: ["it", "assets", "mine"], queryFn: () => itApi<{ assets: Asset[] }>("/api/it/assets").then((d) => d.assets) });
   const counts = { requests: requests.data?.length ?? 0, issues: issues.data?.length ?? 0, devices: devices.data?.length ?? 0 };
   return (
     <PortalLayout>
-      <PageHead title="My requests">Everything you've asked IT for, and the equipment registered to you.</PageHead>
+      <PageHead title="My requests">Everything you've asked for, your team's tickets, and the ones you're copied on.</PageHead>
+      <div className="smn-scope" role="radiogroup" aria-label="Whose tickets">
+        {SCOPES.map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            role="radio"
+            aria-checked={scope === o.id}
+            title={o.hint}
+            onClick={() => {
+              setScope(o.id);
+              if (o.id !== "mine" && tab === "devices") setTab("requests");
+              const u = new URL(window.location.href);
+              if (o.id === "mine") u.searchParams.delete("scope"); else u.searchParams.set("scope", o.id);
+              window.history.replaceState(null, "", u);
+            }}
+          >
+            {o.label}
+          </button>
+        ))}
+      </div>
+      {scope === "team" && feed.data && !feed.data.hasTeam && (
+        <p className="it-muted smn-scope-note">Nobody reports to you in magistick yet, so there's nothing to show here.</p>
+      )}
       <div className="it-tabs" role="tablist">
-        {(["requests", "issues", "devices"] as const).map((t) => (
+        {(others ? (["requests", "issues"] as const) : (["requests", "issues", "devices"] as const)).map((t) => (
           <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}>
             {t === "requests" ? "Requests" : t === "issues" ? "Issues" : "My devices"} <span>{counts[t]}</span>
           </button>
@@ -531,7 +599,7 @@ export function PortalMy() {
       </div>
       {tab === "requests" &&
         (requests.isLoading ? <Loading /> : !requests.data?.length ? (
-          <Empty title="No requests yet"><Link href="/it/catalog" className="it-link">Browse the catalog</Link></Empty>
+          <Empty title={others ? "Nothing here yet" : "No requests yet"}><Link href="/it/catalog" className="it-link">Browse the catalog</Link></Empty>
         ) : (
           <ul className="it-list">
             {requests.data.map((r) => (
@@ -542,6 +610,7 @@ export function PortalMy() {
                     <b className="block truncate">{r.itemName}</b>
                     <span className="it-muted">
                       {r.requestNumber} · {when(r.createdAt)}
+                      {others ? ` · ${r.requestedForName ?? r.requesterName ?? ""}` : ""}
                       {r.stage === "in_progress" && r.tasksTotal > 0 ? ` · ${r.tasksDone} of ${r.tasksTotal} steps done` : ""}
                     </span>
                   </span>
@@ -561,7 +630,7 @@ export function PortalMy() {
                 <Link href={`/it/issues/${t.id}`} className="it-list-row">
                   <span className="min-w-0 flex-1">
                     <b className="block truncate">{t.subject}</b>
-                    <span className="it-muted">{t.category ?? "Issue"}{t.subcategory ? ` › ${t.subcategory}` : ""} · {when(t.createdAt)}</span>
+                    <span className="it-muted">{t.category ?? "Issue"}{t.subcategory ? ` › ${t.subcategory}` : ""} · {when(t.createdAt)}{others ? ` · ${t.raisedForName ?? t.createdByName ?? ""}` : ""}</span>
                   </span>
                   {priorityChip(t.priority)}
                   {statusChip(t.status)}
@@ -608,7 +677,7 @@ export function PortalKnowledge() {
   const rows: Article[] = q.trim().length >= 3 ? search.data ?? [] : list.data ?? [];
   return (
     <PortalLayout>
-      <PageHead title="Knowledge">Fixes and how-tos written by the IT team. Most problems are solved here in minutes.</PageHead>
+      <PageHead title="Knowledge">Fixes and how-tos written by our teams. Most problems are solved here in minutes.</PageHead>
       <div className="it-field-search it-field-search-lg">
         <Search size={18} aria-hidden />
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search help articles" aria-label="Search help articles" />
@@ -617,23 +686,30 @@ export function PortalKnowledge() {
         <Loading />
       ) : rows.length === 0 ? (
         <Empty title={q ? "No article matches that" : "No articles published yet"}>
-          <Link href="/it/report" className="it-link">Ask IT instead</Link>
+          <Link href="/it/report" className="it-link">Ask the team instead</Link>
         </Empty>
       ) : (
-        <ul className="it-list mt-6">
-          {rows.map((a) => (
-            <li key={a.id}>
-              <Link href={`/it/knowledge/${a.id}`} className="it-list-row">
-                <Lightbulb size={20} className="it-accent-ink shrink-0" />
-                <span className="min-w-0 flex-1">
-                  <b className="block">{a.title}</b>
-                  <span className="it-muted">{a.category ?? "General"}</span>
-                </span>
-                <ArrowRight size={16} />
-              </Link>
-            </li>
-          ))}
-        </ul>
+        Object.entries(
+          rows.reduce<Record<string, Article[]>>((acc, a) => ((acc[a.category ?? "General"] ??= []).push(a), acc), {}),
+        ).map(([cat, list]) => (
+          <section key={cat} className="smn-kb-group">
+            <h2>{cat} <span>{list.length}</span></h2>
+            <ul className="it-list">
+              {list.map((a) => (
+                <li key={a.id}>
+                  <Link href={`/it/knowledge/${a.id}`} className="it-list-row">
+                    <Lightbulb size={20} className="it-accent-ink shrink-0" />
+                    <span className="min-w-0 flex-1">
+                      <b className="block">{a.title}</b>
+                      {(a as { snippet?: string }).snippet && <span className="it-muted block truncate">{(a as { snippet?: string }).snippet}</span>}
+                    </span>
+                    <ArrowRight size={16} />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
       )}
     </PortalLayout>
   );
@@ -642,6 +718,9 @@ export function PortalKnowledge() {
 export function PortalArticle() {
   const { id } = useParams<{ id: string }>();
   const a = useQuery({ queryKey: ["it", "kb", "article", id], queryFn: () => itApi<{ article: Article }>(`/api/knowledge/articles/${id}`).then((d) => d.article) });
+  const catalog = useCatalog();
+  // catalog requests the article names in quotes, e.g. "Report a lost ID card"
+  const related = (catalog.data ?? []).filter((i) => a.data?.content.includes(`"${i.name}"`));
   return (
     <PortalLayout>
       <Link href="/it/knowledge" className="it-back">← Knowledge</Link>
@@ -649,10 +728,22 @@ export function PortalArticle() {
         <article className="it-article">
           <h1>{a.data.title}</h1>
           <p className="it-muted">{a.data.category ?? "General"}{a.data.updated_at ? ` · updated ${when(a.data.updated_at)}` : ""}</p>
-          <div className="it-article-body">{a.data.content}</div>
+          <KbBody content={a.data.content} className="it-article-body is-rich" />
+          {related.length > 0 && (
+            <div className="smn-related">
+              <b>Requests mentioned here</b>
+              <div>
+                {related.map((i) => (
+                  <Link key={i.id} href={`/it/catalog/${i.id}`} className="smn-related-link">
+                    <ItemIcon name={i.icon} size={32} /> {i.name} <ArrowRight size={15} />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="it-panel mt-10">
             <b>Didn't fix it?</b>{" "}
-            <Link href="/it/report" className="it-link">Report an issue</Link> and mention this article so IT knows what you've tried.
+            <Link href="/it/report" className="it-link">Report an issue</Link> and mention this article so the team knows what you've tried.
           </div>
         </article>
       )}
@@ -718,6 +809,16 @@ export function PortalStatus() {
           </section>
         </>
       )}
+    </PortalLayout>
+  );
+}
+
+export function PortalCart() {
+  const catalog = useCatalog();
+  return (
+    <PortalLayout>
+      <ErrorNote error={catalog.error} />
+      {catalog.isLoading ? <Loading rows={5} /> : <CartPage catalog={catalog.data ?? []} />}
     </PortalLayout>
   );
 }

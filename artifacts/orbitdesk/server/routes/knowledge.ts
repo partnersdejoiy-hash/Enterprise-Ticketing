@@ -34,20 +34,31 @@ router.get("/knowledge/search", async (req: AuthenticatedRequest, res) => {
       res.status(400).json({ error: "Provide a search query (1–200 chars)" });
       return;
     }
-    const { rows } = await pool.query(
-      `SELECT id, title, category, tags, view_count, helpful_count,
-              ts_headline('english', content, plainto_tsquery('english', $1),
-                          'MaxFragments=2,MaxWords=30') AS snippet
-       FROM knowledge_articles
-       WHERE status = 'published' AND searchable = true AND deleted_at IS NULL
-         AND to_tsvector('english', title || ' ' || content)
-             @@ plainto_tsquery('english', $1)
-       ORDER BY ts_rank(to_tsvector('english', title || ' ' || content),
-                        plainto_tsquery('english', $1)) DESC
-       LIMIT 30`,
-      [q],
+    // portable search (MariaDB has no tsvector): score words in title, tags and body
+    const words = [...new Set(q.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1))].slice(0, 8);
+    const { rows: all } = await pool.query(
+      `SELECT id, title, category, tags, content, view_count, helpful_count FROM knowledge_articles
+       WHERE status = 'published' AND searchable = true AND deleted_at IS NULL LIMIT 1000`,
     );
-    res.json({ results: rows });
+    const results = all
+      .map((a) => {
+        const title = String(a.title).toLowerCase();
+        const tags = (Array.isArray(a.tags) ? a.tags : []).join(" ").toLowerCase();
+        const body = String(a.content).toLowerCase();
+        let score = 0;
+        // short words ("id", "pf") must match whole words, or "id" would match "confidence"
+        const has = (text: string, w: string) => (w.length < 4 ? new RegExp(`\\b${w.replace(/[^\p{L}\p{N}]/gu, "")}\\b`, "u").test(text) : text.includes(w));
+        for (const w of words) score += (has(title, w) ? 5 : 0) + (has(tags, w) ? 3 : 0) + (has(body, w) ? 1 : 0);
+        const hit = words.find((w) => has(body, w));
+        const at = hit ? Math.max(0, body.indexOf(hit) - 60) : 0;
+        const snippet = String(a.content).slice(at, at + 180).replace(/\s+/g, " ").trim();
+        const { content: _c, ...rest } = a;
+        return { ...rest, snippet, score };
+      })
+      .filter((a) => a.score > 0)
+      .sort((x, y) => y.score - x.score)
+      .slice(0, 30);
+    res.json({ results });
   } catch (err) {
     console.error("[knowledge] search error:", err);
     res.status(500).json({ error: "Search failed" });

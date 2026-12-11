@@ -150,16 +150,39 @@ const INBOX: Record<string, string> = {
 };
 const WEBSITE_ORIGINS = new Set([
   "https://business.dejoiy.com",
+  "https://solutions.dejoiy.com",
+  "https://www.solutions.dejoiy.com",
   "https://dejoiy.co.in",
   "https://www.dejoiy.co.in",
 ]);
+
+// Vercel previews of the solutions site, so a change can be tried before it goes live.
+const PREVIEW_ORIGIN = /^https:\/\/dejoiy-site-[a-z0-9]+-dejoiy\.vercel\.app$/;
+const websiteOrigin = (o: string) => WEBSITE_ORIGINS.has(o) || PREVIEW_ORIGIN.test(o);
+
+// The website forms post here straight from the visitor's browser.
+router.use("/integrations/website/verification", (req, res, next) => {
+  const origin = req.get("Origin") || "";
+  if (websiteOrigin(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    res.setHeader("Access-Control-Max-Age", "600");
+  }
+  if (req.method === "OPTIONS") {
+    res.status(websiteOrigin(origin) ? 204 : 403).end();
+    return;
+  }
+  next();
+});
 
 // Public intake for the website forms (business.dejoiy.com rewrites
 // /api/employee-verification here). Same validation, dedupe and ticket as the
 // signed service route; spam guards replace the service signature.
 router.post("/integrations/website/verification", async (req, res) => {
   const origin = req.get("Origin") || "";
-  if (origin && !WEBSITE_ORIGINS.has(origin)) {
+  if (origin && !websiteOrigin(origin)) {
     res.status(403).json({ error: "Invalid request origin" });
     return;
   }
@@ -184,6 +207,7 @@ router.post("/integrations/website/verification", async (req, res) => {
     res.status(429).json({ error: "Too many requests. Please try again later." });
     return;
   }
+  b.source = origin ? origin.replace(/^https:\/\//, "") : "website";
   await saveIntake(b, res, "website-intake");
 });
 
@@ -274,7 +298,8 @@ async function saveIntake(b: any, res: any, limitKey: string) {
       );
     }
     const number = `DJ-${bgv ? "BGV" : "EV"}-${randomBytes(8).toString("hex").toUpperCase()}`;
-    const description = `Source: business.dejoiy.com\nRequesting company: ${b.company}\nBusiness email: ${b.email}\nEmployee name: ${b.employeeName}\nEmployee ID: ${b.employeeId || "Not provided"}\n\nPurpose and scope:\n${b.purpose}\n\nSubmission permission and privacy notice acknowledged. Authorisation requires staff review.`;
+    const source = typeof b.source === "string" && /^[a-z0-9.-]{1,80}$/.test(b.source) ? b.source : "business.dejoiy.com";
+    const description = `Source: ${source}\nRequesting company: ${b.company}\nBusiness email: ${b.email}\nEmployee name: ${b.employeeName}\nEmployee ID: ${b.employeeId || "Not provided"}\n\nPurpose and scope:\n${b.purpose}\n\nSubmission permission and privacy notice acknowledged. Authorisation requires staff review.`;
     const ticket = (
       await client.query(
         `INSERT INTO tickets(ticket_number,subject,description,status,priority,department_id,created_by_id,tags,raised_for_name,raised_for_email,sla_deadline)
@@ -351,7 +376,7 @@ async function saveIntake(b: any, res: any, limitKey: string) {
     }).catch((e) => console.warn("Intake acknowledgement email failed", e?.message));
     res
       .status(201)
-      .json({ success: true, ticketNumber: number, reference: number, duplicate: false });
+      .json({ success: true, ticketNumber: number, reference: number, status: "open", duplicate: false });
   } catch (error: any) {
     // Error code/message only; never the request body.
     console.error("Verification intake failed", { code: error?.code, message: error?.message });

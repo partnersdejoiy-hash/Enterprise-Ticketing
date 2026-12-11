@@ -57,7 +57,7 @@ export async function getCalendar(): Promise<BusinessCalendar> {
   let { rows } = await pool.query(
     `SELECT c.id, c.timezone, c.work_days AS "workDays",
             c.work_start::text AS "workStart", c.work_end::text AS "workEnd",
-            COALESCE(array_agg(h.holiday_date::text) FILTER (WHERE h.id IS NOT NULL), '{}') AS holidays
+            CONCAT('[', COALESCE(GROUP_CONCAT(CASE WHEN h.id IS NOT NULL THEN CONCAT('"', h.holiday_date, '"') END), ''), ']') AS holidays
      FROM business_calendars c
      LEFT JOIN holidays h ON h.calendar_id = c.id
      GROUP BY c.id ORDER BY c.is_default DESC, c.id ASC LIMIT 1`,

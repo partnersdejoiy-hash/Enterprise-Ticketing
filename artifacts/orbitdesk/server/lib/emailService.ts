@@ -1,3 +1,4 @@
+import { isServeMeNow, mailDomain, siteOrigin } from "./site.js";
 import nodemailer from "nodemailer";
 import { db, systemSettingsTable, emailAccountsTable, eq } from "@workspace/db";
 import { escapeHtml } from "./security.js";
@@ -20,7 +21,11 @@ export interface EmailConfig {
 }
 
 const DEFAULT_FROM_EMAIL = "noreply.notifications@dejoiy.com";
-const DEFAULT_FROM_NAME = "OrbitDesk by Dejoiy";
+// the request's own host decides the sender (see site.ts)
+export { isServeMeNow, mailDomain, siteOrigin };
+// serve-me-now may have its own Swiss Mail key (a key can be limited to one sending domain)
+const mailKeyRaw = () => ((isServeMeNow() && process.env.SWISS_MAIL_API_SERVE_ME_NOW) || process.env.SWISS_MAIL_API || "").trim();
+const defaultFromName = () => (isServeMeNow() ? "serve-me-now by DEJOIY" : "OrbitDesk by Dejoiy");
 
 export const EMAIL_NOT_CONFIGURED_ERROR = "Email service is not configured";
 
@@ -47,6 +52,7 @@ export function getAgentFromAddress(workerName: string): AgentFromAddress {
 export interface SendEmailOptions {
   fromEmail?: string;
   fromName?: string;
+  replyTo?: string;
 }
 
 async function getEmailConfig(): Promise<EmailConfig> {
@@ -75,7 +81,7 @@ async function getEmailConfig(): Promise<EmailConfig> {
         pass: creds.smtpPass,
         fromEmail:
           chosen.smtpFromEmail || chosen.smtpUser || DEFAULT_FROM_EMAIL,
-        fromName: chosen.smtpFromName || DEFAULT_FROM_NAME,
+        fromName: chosen.smtpFromName || defaultFromName(),
         enabled: true,
       };
     }
@@ -103,7 +109,7 @@ async function getEmailConfig(): Promise<EmailConfig> {
       user: get("smtp_user") || "",
       pass: legacyDecrypted,
       fromEmail: get("email_from") || DEFAULT_FROM_EMAIL,
-      fromName: get("email_from_name") || DEFAULT_FROM_NAME,
+      fromName: get("email_from_name") || defaultFromName(),
       enabled: get("email_enabled") === "true",
     };
   } catch {
@@ -114,7 +120,7 @@ async function getEmailConfig(): Promise<EmailConfig> {
       user: "",
       pass: "",
       fromEmail: DEFAULT_FROM_EMAIL,
-      fromName: DEFAULT_FROM_NAME,
+      fromName: defaultFromName(),
       enabled: false,
     };
   }
@@ -152,7 +158,7 @@ function baseTemplate(title: string, bodyHtml: string): string {
   </style></head><body><div class="wrap">
   <div class="header"><div><div class="header-title">OrbitDesk</div><div class="header-sub">Powered by Dejoiy &bull; Enterprise Ticketing</div></div></div>
   <div class="body">${bodyHtml}</div>
-  <div class="footer">This is an automated message from OrbitDesk by Dejoiy. Please do not reply to this email.<br>&copy; ${new Date().getFullYear()} Dejoiy. All rights reserved.</div>
+  <div class="footer">This is an automated message from ${defaultFromName()}. Please do not reply to this email.<br>&copy; ${new Date().getFullYear()} Dejoiy. All rights reserved.</div>
   </div></body></html>`;
 }
 
@@ -187,6 +193,71 @@ function htmlToText(html: string): string {
     .trim();
 }
 
+/** One line at startup saying whether mail can go out (never prints the key). */
+export function describeMailSetup(): string {
+  const check = (raw: string, who: string) =>
+    !raw.trim()
+      ? `${who}: no key`
+      : /dsm_[A-Za-z0-9_-]+/.test(raw)
+        ? `${who}: key found`
+        : `${who}: not a Swiss Mail key (${raw.trim().length} characters starting "${raw.trim().slice(0, 3)}")`;
+  const smn = process.env.SWISS_MAIL_API_SERVE_ME_NOW ?? "";
+  return [
+    check(process.env.SWISS_MAIL_API ?? "", "OrbitDesk care@orbitdesk.dejoiy.com"),
+    smn
+      ? check(smn, "serve-me-now ServiceDesk@serve-me-now.dejoiy.com")
+      : "serve-me-now ServiceDesk@serve-me-now.dejoiy.com: SWISS_MAIL_API_SERVE_ME_NOW not set, using the OrbitDesk key (Swiss Mail refuses it if serve-me-now.dejoiy.com is in another project)",
+  ].join(" | ");
+}
+
+// Dejoiy Swiss Mail (Resend-style HTTP API). SWISS_MAIL_API holds the dsm_ API key;
+// tolerate a pasted "KEY=" prefix, quotes or a full "Bearer dsm_..." value.
+function swissMailKey(): string {
+  const raw = mailKeyRaw();
+  return /dsm_[A-Za-z0-9_-]+/.exec(raw)?.[0] ?? "";
+}
+export function swissMailEnabled(): boolean {
+  return !!swissMailKey();
+}
+
+async function sendViaSwissMail(
+  to: string[],
+  subject: string,
+  html: string,
+  attachments?: EmailAttachmentInput[],
+  cc?: string[],
+  opts?: SendEmailOptions,
+) {
+  const base = (process.env.SWISS_MAIL_URL || "https://api-swiss.dejoiy.com").replace(/\/+$/, "");
+  // only addresses on this site's own mail domain are allowed as sender
+  const ownDomain = `@${mailDomain()}`;
+  const fromEmail = (opts?.fromEmail?.trim() && opts.fromEmail.trim().toLowerCase().endsWith(ownDomain))
+    ? opts.fromEmail.trim()
+    : process.env.SWISS_MAIL_FROM?.trim() || `no-reply@${mailDomain()}`;
+  const fromName = (opts?.fromName?.trim() || defaultFromName()).replace(/[<>"]/g, "");
+  // shortcut: the JSON endpoint has no attachment field; files stay in OrbitDesk and the mail says so.
+  const note = attachments?.length
+    ? `<p style="color:#6b6963;font-size:13px">${attachments.length} attachment(s) are available on the ticket in OrbitDesk.</p>`
+    : "";
+  const r = await fetch(`${base}/emails`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${swissMailKey()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: `${fromName} <${fromEmail}>`,
+      to: [...to, ...(cc ?? [])].slice(0, 50),
+      subject,
+      html: html + note,
+      text: htmlToText(html),
+      reply_to: opts?.replyTo?.trim() || process.env.SWISS_MAIL_REPLY_TO?.trim() || undefined,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) {
+    const body = await r.text().catch(() => "");
+    throw new Error(`Swiss Mail rejected the email (${r.status}): ${body.slice(0, 200)}`);
+  }
+}
+
 export async function sendEmail(
   to: string | string[],
   subject: string,
@@ -195,6 +266,10 @@ export async function sendEmail(
   cc?: string | string[],
   opts?: SendEmailOptions,
 ): Promise<void> {
+  if (swissMailEnabled()) {
+    const list = (v?: string | string[]) => (v ? (Array.isArray(v) ? v : v.split(",")).map((x) => x.trim()).filter(Boolean) : []);
+    return sendViaSwissMail(list(to), subject, html, attachments, list(cc), opts);
+  }
   const cfg = await getEmailConfig();
   if (!cfg.enabled || !cfg.host) {
     throw new Error(EMAIL_NOT_CONFIGURED_ERROR);
@@ -261,6 +336,7 @@ export async function sendTicketCreatedEmail(opts: {
   createdByEmail?: string;
   ccEmails?: string[];
 }): Promise<void> {
+  return; // replaced by the ServiceDesk mail (servicedesk-mail.ts) on every site
   const to: string[] = [];
   if (opts.createdByEmail) to.push(opts.createdByEmail);
   if (opts.raisedForEmail && opts.raisedForEmail !== opts.createdByEmail)
@@ -308,6 +384,7 @@ export async function sendTicketStatusEmail(opts: {
   raisedForEmail?: string;
   createdByEmail?: string;
 }): Promise<void> {
+  return; // replaced by the ServiceDesk status mail (servicedesk-mail.ts)
   const to: string[] = [];
   if (opts.createdByEmail) to.push(opts.createdByEmail);
   if (opts.raisedForEmail && opts.raisedForEmail !== opts.createdByEmail)

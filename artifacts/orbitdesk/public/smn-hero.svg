@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 380" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- serve-me-now hero: a pile of everyday office requests as flat stickers -->
+  <g stroke="#121212" stroke-width="3">
+    <!-- laptop -->
+    <g transform="rotate(-6 170 200)">
+      <rect x="86" y="196" width="176" height="104" rx="12" fill="#121212" transform="translate(7 7)"/>
+      <rect x="86" y="196" width="176" height="104" rx="12" fill="#fff"/>
+      <rect x="100" y="210" width="148" height="76" rx="6" fill="#d9ff3a"/>
+      <path d="M118 236h70M118 252h104M118 268h52"/>
+      <path d="M64 308h220l-14 18H78z" fill="#fff"/>
+    </g>
+    <!-- ID card -->
+    <g transform="rotate(8 370 120)">
+      <rect x="300" y="62" width="150" height="100" rx="12" fill="#121212" transform="translate(7 7)"/>
+      <rect x="300" y="62" width="150" height="100" rx="12" fill="#ff6fb5"/>
+      <rect x="316" y="84" width="44" height="54" rx="8" fill="#fff"/>
+      <circle cx="338" cy="104" r="9" fill="#121212"/>
+      <path d="M324 132c4-10 24-10 28 0"/>
+      <path d="M374 92h58M374 110h44M374 128h52" stroke="#fff" stroke-width="5"/>
+      <path d="M362 54v-18h24v18" fill="none"/>
+    </g>
+    <!-- headset -->
+    <g transform="rotate(-10 395 255)">
+      <path d="M344 270v-26c0-30 24-54 54-54s54 24 54 54v26" stroke="#d9ff3a" stroke-width="8"/>
+      <rect x="330" y="252" width="30" height="46" rx="10" fill="#d9ff3a"/>
+      <rect x="436" y="252" width="30" height="46" rx="10" fill="#d9ff3a"/>
+      <path d="M345 298c0 22 18 34 40 34h10" stroke="#d9ff3a"/>
+      <circle cx="400" cy="332" r="6" fill="#121212"/>
+    </g>
+    <!-- payslip -->
+    <g transform="rotate(5 110 100)">
+      <path d="M58 40h104v120l-13-9-13 9-13-9-13 9-13-9-13 9-13-9-13 9z" fill="#121212" transform="translate(6 6)"/>
+      <path d="M58 40h104v120l-13-9-13 9-13-9-13 9-13-9-13 9-13-9-13 9z" fill="#fff"/>
+      <path d="M74 62h52M74 80h72M74 98h40"/>
+      <text x="74" y="132" font-family="Arial, sans-serif" font-weight="700" font-size="22" fill="#121212" stroke="none">₹</text>
+      <path d="M96 124h48" stroke-width="5" stroke="#d9ff3a"/>
+    </g>
+    <!-- cab -->
+    <g transform="rotate(-4 230 80)">
+      <path d="M186 100l14-30h62l16 30" fill="#fff"/>
+      <rect x="176" y="98" width="112" height="34" rx="10" fill="#d9ff3a"/>
+      <rect x="216" y="60" width="32" height="12" rx="3" fill="#121212"/>
+      <circle cx="204" cy="134" r="11" fill="#121212"/>
+      <circle cx="262" cy="134" r="11" fill="#121212"/>
+      <path d="M210 78h16M238 78h16" stroke-width="2"/>
+    </g>
+  </g>
+  <!-- sparks and a tick: "done" -->
+  <g stroke="#121212" stroke-width="3">
+    <circle cx="470" cy="190" r="26" fill="#fff"/>
+    <path d="M458 190l9 9 16-18" stroke-width="5"/>
+  </g>
+  <g fill="#ff6fb5" stroke="#121212" stroke-width="2.5">
+    <path d="M300 200l4 10 10 4-10 4-4 10-4-10-10-4 10-4z"/>
+    <path d="M40 240l3 7 7 3-7 3-3 7-3-7-7-3 7-3z"/>
+  </g>
+  
+  <circle cx="30" cy="190" r="6" fill="#d9ff3a" stroke="#121212" stroke-width="2.5"/>
+</svg>

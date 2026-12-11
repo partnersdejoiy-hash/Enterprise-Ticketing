@@ -57,16 +57,34 @@ export async function processAiJobs(ticketId?: number) {
   );
   const token = randomUUID();
   // Claim at most two jobs atomically. Expired leases may retry, but at most three times.
-  const claimed = await pool.query(
-    `WITH picked AS (
- SELECT j.id FROM orbit_ai_jobs j JOIN orbit_ai_workers w ON w.id=j.worker_id JOIN tickets t ON t.id=j.ticket_id
+  // Pick, lease and read back inside one transaction (MariaDB has no UPDATE ... FROM ... RETURNING).
+  const claimClient = await pool.connect();
+  let claimed: { rows: any[]; rowCount: number };
+  try {
+    await claimClient.query("BEGIN");
+    const picked = await claimClient.query(
+      `SELECT j.id FROM orbit_ai_jobs j JOIN orbit_ai_workers w ON w.id=j.worker_id JOIN tickets t ON t.id=j.ticket_id
  WHERE w.enabled AND w.department_id=t.department_id AND t.status NOT IN ('resolved','closed') AND j.attempts<3
  AND (j.status='queued' OR (j.status='working' AND j.lease_until<now()))
- AND ($1::integer IS NULL OR j.ticket_id=$1) ORDER BY j.id FOR UPDATE OF j SKIP LOCKED LIMIT 2
- ) UPDATE orbit_ai_jobs j SET status='working',attempts=attempts+1,lease_token=$2,lease_until=now()+interval '1 minute',updated_at=now()
- FROM picked WHERE j.id=picked.id RETURNING j.*`,
-    [ticketId ?? null, token],
-  );
+ AND ($1::integer IS NULL OR j.ticket_id=$1) ORDER BY j.id LIMIT 2 FOR UPDATE SKIP LOCKED`,
+      [ticketId ?? null],
+    );
+    const ids = picked.rows.map((r: any) => r.id);
+    if (ids.length)
+      await claimClient.query(
+        "UPDATE orbit_ai_jobs SET status='working',attempts=attempts+1,lease_token=$2,lease_until=now()+interval '1 minute',updated_at=now() WHERE id = ANY($1)",
+        [ids, token],
+      );
+    claimed = ids.length
+      ? await claimClient.query("SELECT * FROM orbit_ai_jobs WHERE id = ANY($1)", [ids])
+      : { rows: [], rowCount: 0 };
+    await claimClient.query("COMMIT");
+  } catch (e) {
+    await claimClient.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    claimClient.release();
+  }
   const readies: {
     workerName: string;
     department: string;

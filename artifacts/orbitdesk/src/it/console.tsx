@@ -1,7 +1,8 @@
+import { TEAMS, teamOf } from "./cart";
 import { useEffect, useState } from "react";
 import { Link, useSearch } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Plus, X } from "lucide-react";
+import { ArrowRight, Plus, Search, X } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { itApi, send, type Asset, type ItRequest, type Person, type Stage, type Ticket } from "./api";
 import { ConsoleLayout, useItSession } from "./ItLayout";
@@ -39,7 +40,7 @@ export function ConsoleOverview() {
   return (
     <ConsoleLayout>
       <PageHead title={`Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}${session ? `, ${session.user.name.split(" ")[0]}` : ""}`}>
-        Where IT stands right now. Refreshes every minute.
+        Where your teams stand right now. Refreshes every minute.
       </PageHead>
       <ErrorNote error={o.error} />
       <div className="it-figures">
@@ -100,11 +101,11 @@ type QueueFilter = { status: string; priority: string; unassignedOnly: boolean; 
 function useQueue(f: QueueFilter, limit = 100) {
   const { data: session } = useItSession();
   return useQuery({
-    queryKey: ["it", "queue", f, limit, session?.itDepartmentId],
+    queryKey: ["it", "queue", f, limit, session?.queueDepartmentIds],
     enabled: !!session,
     queryFn: () => {
       const p = new URLSearchParams({ limit: String(limit) });
-      if (session?.itDepartmentId) p.set("departmentId", String(session.itDepartmentId));
+      if (session?.queueDepartmentIds?.length) p.set("departmentIds", session.queueDepartmentIds.join(","));
       if (f.status) p.set("status", f.status);
       if (f.priority) p.set("priority", f.priority);
       if (f.search) p.set("search", f.search);
@@ -170,7 +171,7 @@ export function ConsoleQueue() {
   const q = useQueue(f);
   return (
     <ConsoleLayout>
-      <PageHead title="Incident queue">Everything reported to IT. Red rows are past their target time.</PageHead>
+      <PageHead title="Incident queue">Everything reported to your teams. Red rows are past their target time.</PageHead>
       <div className="it-filters">
         <select className="it-input" value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })} aria-label="Status">
           <option value="">Any status</option>
@@ -689,12 +690,18 @@ export function ConsoleKnowledge() {
   const refresh = () => cache.invalidateQueries({ queryKey: ["it", "kb"] });
   const create = useMutation({
     mutationFn: async () => {
-      const d = await send<{ article: { id: number } }>("/api/knowledge/articles", "POST", { ...form, tags: ["it"] });
+      const d = await send<{ article: { id: number } }>("/api/knowledge/articles", "POST", { ...form, tags: [form.category.toLowerCase()] });
       await send(`/api/knowledge/articles/${d.article.id}/status`, "POST", { status: "published" }).catch(() => undefined);
     },
     onSuccess: () => { setOpen(false); setForm({ title: "", category: "IT", content: "" }); refresh(); toast({ title: "Article published" }); },
   });
   const setStatus = useMutation({ mutationFn: (v: { id: number; status: string }) => send(`/api/knowledge/articles/${v.id}/status`, "POST", { status: v.status }), onSuccess: refresh });
+  const [cat, setCat] = useState("All");
+  const [find, setFind] = useState("");
+  const cats = ["All", ...Array.from(new Set((q.data ?? []).map((a) => a.category ?? "General")))];
+  const rows = (q.data ?? []).filter(
+    (a) => (cat === "All" || (a.category ?? "General") === cat) && a.title.toLowerCase().includes(find.trim().toLowerCase()),
+  );
   return (
     <ConsoleLayout>
       <PageHead title="Knowledge" action={<button type="button" className="it-btn it-btn-primary" onClick={() => setOpen((o) => !o)}><Plus size={16} /> Write an article</button>}>
@@ -703,23 +710,47 @@ export function ConsoleKnowledge() {
       {open && (
         <form className="it-panel it-inline-form" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
           <input className="it-input" required placeholder="Title, as a user would search it (e.g. VPN won't connect)" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          <input className="it-input" placeholder="Category" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
+          <select className="it-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} aria-label="Team">
+            {[...Object.keys(TEAMS), "Using serve-me-now"].map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
           <textarea className="it-input min-h-[200px]" required placeholder="Steps, one per line" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} />
           <ErrorNote error={create.error} />
           <button type="submit" className="it-btn it-btn-primary" disabled={create.isPending}>Publish</button>
         </form>
       )}
       <ErrorNote error={q.error ?? setStatus.error} />
-      {q.isLoading ? <Loading /> : !q.data?.length ? <Empty title="No articles yet" /> : (
-        <ul className="it-list">
-          {q.data.map((a) => (
-            <li key={a.id} className="it-list-row">
-              <Link href={`/it/knowledge/${a.id}`} className="min-w-0 flex-1">
-                <b className="block">{a.title}</b>
-                <span className="it-muted">{a.category ?? "General"} · {a.view_count} views · {when(a.updated_at)}</span>
+      <div className="smn-kbadmin-tools">
+        <div className="smn-teams" role="tablist" aria-label="Team">
+          {cats.map((c) => (
+            <button key={c} type="button" role="tab" aria-selected={cat === c} onClick={() => setCat(c)}>
+              {c === "All" ? "All articles" : c}
+              <span>{c === "All" ? (q.data ?? []).length : (q.data ?? []).filter((a) => (a.category ?? "General") === c).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="it-field-search">
+          <Search size={16} aria-hidden />
+          <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find an article" aria-label="Find an article" />
+        </div>
+      </div>
+      {q.isLoading ? <Loading /> : !rows.length ? <Empty title={q.data?.length ? "No article matches that" : "No articles yet"} /> : (
+        <ul className="smn-kbadmin">
+          {rows.map((a) => (
+            <li key={a.id}>
+              <Link href={`/it/knowledge/${a.id}`} className="smn-kbadmin-main">
+                <b>{a.title}</b>
+                <span>
+                  <em className={`smn-kb-team tone-${teamOf(a.category).tone}`}>{a.category ?? "General"}</em>
+                  {a.view_count} view{a.view_count === 1 ? "" : "s"} · updated {when(a.updated_at)}
+                </span>
               </Link>
-              <select className="it-input w-auto" value={a.status} onChange={(e) => setStatus.mutate({ id: a.id, status: e.target.value })} aria-label={`Status of ${a.title}`}>
-                {["draft", "in_review", "published", "archived"].map((s) => <option key={s} value={s}>{s.replace("_", " ")}</option>)}
+              <select
+                className={`smn-kb-status is-${a.status}`}
+                value={a.status}
+                onChange={(e) => setStatus.mutate({ id: a.id, status: e.target.value })}
+                aria-label={`Status of ${a.title}`}
+              >
+                {["draft", "in_review", "published", "archived"].map((st) => <option key={st} value={st}>{st === "in_review" ? "In review" : st[0].toUpperCase() + st.slice(1)}</option>)}
               </select>
             </li>
           ))}

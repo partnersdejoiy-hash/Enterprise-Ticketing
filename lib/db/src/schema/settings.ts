@@ -1,4 +1,4 @@
-import { pgTable, serial, text, timestamp, boolean, integer } from "drizzle-orm/pg-core";
+import { jsonb, pgTable, serial, text, timestamp, boolean, integer } from "drizzle-orm/pg-core";
 
 export const systemSettingsTable = pgTable("system_settings", {
   id: serial("id").primaryKey(),
@@ -43,7 +43,7 @@ export const webhookEndpointsTable = pgTable("webhook_endpoints", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   url: text("url").notNull(),
-  events: text("events").array().notNull().default([]),
+  events: jsonb("events").$type<string[]>().notNull().default([]),
   secretHeader: text("secret_header").default(""),
   enabled: boolean("enabled").notNull().default(true),
   createdAt: timestamp("created_at").notNull().defaultNow(),

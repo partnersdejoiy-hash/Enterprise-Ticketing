@@ -19,6 +19,8 @@ export type Session = {
   isAgent: boolean;
   isAdmin: boolean;
   itDepartmentId: number | null;
+  teams: { id: number; name: string }[];
+  queueDepartmentIds: number[];
 };
 
 export type FormField = {
@@ -43,6 +45,8 @@ export type CatalogItem = {
   approvalSteps: number;
   approvalChain: { role: string; order: number }[];
   fulfilmentTasks: string[];
+  category?: string | null;
+  requestCount?: number;
 };
 
 export type Stage = "awaiting_approval" | "queued" | "in_progress" | "done" | "rejected" | "cancelled";

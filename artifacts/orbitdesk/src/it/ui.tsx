@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
-import {
+import { IdCard, Armchair, PenLine, Badge, Car, Calendar, Lock, FileText, Receipt, Landmark, UserCog, CalendarCheck, MessageCircle, Wallet, IndianRupee, GraduationCap, BookOpen,
   AppWindow, Box, Cable, Download, FolderLock, Headphones, KeyRound, Keyboard, Laptop, Mail, Monitor,
   Move, Package, Printer, ShieldCheck, Siren, Smartphone, UserMinus, UserPlus, Wifi, Wrench,
-  type LucideIcon,
-} from "lucide-react";
+  type LucideIcon, ShieldAlert, Contact, MapPin, ClockAlert, Plane, Search, Cctv, PartyPopper, Coffee, Thermometer, Plug, Droplets, Sparkles, Droplet, Bug, ArrowUpDown, FileCheck, HeartPulse, CalendarDays, DoorOpen, Users, Upload, Shield, Moon, Trophy, HandCoins, PiggyBank, Repeat, CalendarRange, Clock, Timer, Activity, MonitorPlay, BadgeCheck } from "lucide-react";
 import type { FormField, Stage } from "./api";
 
 export const CATALOG_ICONS: Record<string, LucideIcon> = {
@@ -12,6 +11,11 @@ export const CATALOG_ICONS: Record<string, LucideIcon> = {
   package: Package, download: Download, "app-window": AppWindow, "key-round": KeyRound,
   "folder-lock": FolderLock, mail: Mail, "shield-check": ShieldCheck, wifi: Wifi, printer: Printer,
   move: Move, siren: Siren, box: Box,
+  "id-card": IdCard, armchair: Armchair, "pen-line": PenLine, badge: Badge, car: Car, calendar: Calendar,
+  lock: Lock, "file-text": FileText, receipt: Receipt, landmark: Landmark, "user-cog": UserCog,
+  "calendar-check": CalendarCheck, "message-circle": MessageCircle, wallet: Wallet,
+  "indian-rupee": IndianRupee, "graduation-cap": GraduationCap, "book-open": BookOpen,
+  "shield-alert": ShieldAlert, "contact": Contact, "map-pin": MapPin, "clock-alert": ClockAlert, "plane": Plane, "search": Search, "cctv": Cctv, "party-popper": PartyPopper, "coffee": Coffee, "thermometer": Thermometer, "plug": Plug, "droplets": Droplets, "sparkles": Sparkles, "droplet": Droplet, "bug": Bug, "arrow-up-down": ArrowUpDown, "file-check": FileCheck, "heart-pulse": HeartPulse, "calendar-days": CalendarDays, "door-open": DoorOpen, "users": Users, "upload": Upload, "shield": Shield, "moon": Moon, "trophy": Trophy, "hand-coins": HandCoins, "piggy-bank": PiggyBank, "repeat": Repeat, "calendar-range": CalendarRange, "clock": Clock, "timer": Timer, "activity": Activity, "monitor-play": MonitorPlay, "badge-check": BadgeCheck,
 };
 
 export function ItemIcon({ name, size = 40 }: { name: string; size?: number }) {
@@ -166,7 +170,8 @@ export function DynamicField({
 }
 
 /** What employees can report; becomes the ticket's category / subcategory. */
-export const ISSUE_TYPES: { name: string; subs: string[] }[] = [
+// team: which serve-me-now team receives it (defaults to IT)
+export const ISSUE_TYPES: { name: string; subs: string[]; team?: string }[] = [
   { name: "Laptop or desktop", subs: ["Won't start", "Very slow", "Blue screen or crash", "Battery or charger", "Screen, keyboard or touchpad", "Other"] },
   { name: "Headset or audio", subs: ["No sound", "Mic not working", "Echo or noise", "Physically broken"] },
   { name: "Network and Wi-Fi", subs: ["No internet", "Wi-Fi keeps dropping", "VPN won't connect", "Very slow connection"] },
@@ -175,6 +180,9 @@ export const ISSUE_TYPES: { name: string; subs: string[] }[] = [
   { name: "Business apps", subs: ["Chronix", "OrbitDesk", "Shine", "magistick", "Client CRM / dialler", "Other app"] },
   { name: "Printer or scanner", subs: ["Won't print", "Paper jam", "Scan to email"] },
   { name: "Security concern", subs: ["Suspicious email (phishing)", "Virus or pop-ups", "Lost or stolen device", "Data shared by mistake"] },
+  { name: "Office and facilities", team: "Administration & Facilities", subs: ["AC or temperature", "Power or lights", "Cab or transport", "Seat or furniture", "Cleaning or pantry"] },
+  { name: "Salary and money", team: "Finance", subs: ["Salary not credited", "Wrong deduction", "Reimbursement pending", "Tax or PF"] },
+  { name: "HR and attendance", team: "HR", subs: ["Attendance or leave", "Letter or document", "Policy question", "Something private"] },
   { name: "Something else", subs: ["Other"] },
 ];
 
